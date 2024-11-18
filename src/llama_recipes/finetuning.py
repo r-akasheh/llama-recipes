@@ -255,34 +255,35 @@ def main(**kwargs):
             device_id = torch.xpu.current_device()
         elif torch.cuda.is_available():
             device_id = torch.cuda.current_device()
-        model = FSDP(
-            model,
-            auto_wrap_policy=(
-                my_auto_wrapping_policy if train_config.use_peft else wrapping_policy
-            ),
-            cpu_offload=(
-                CPUOffload(offload_params=True)
-                if fsdp_config.fsdp_cpu_offload
-                else None
-            ),
-            mixed_precision=(
-                mixed_precision_policy if not fsdp_config.pure_bf16 else None
-            ),
-            sharding_strategy=fsdp_config.sharding_strategy,
-            device_mesh=hsdp_device_mesh_plan,
-            device_id=device_id,
-            limit_all_gathers=True,
-            sync_module_states=train_config.low_cpu_fsdp,
-            param_init_fn=(
-                (
-                    lambda module: module.to_empty(
-                        device=torch.device("cuda"), recurse=False
-                    )
-                )
-                if train_config.low_cpu_fsdp and rank != 0
-                else None
-            ),
-        )
+        model = model.to(device_id)
+        # model = FSDP(
+        #     model,
+        #     auto_wrap_policy=(
+        #         my_auto_wrapping_policy if train_config.use_peft else wrapping_policy
+        #     ),
+        #     cpu_offload=(
+        #         CPUOffload(offload_params=True)
+        #         if fsdp_config.fsdp_cpu_offload
+        #         else None
+        #     ),
+        #     mixed_precision=(
+        #         mixed_precision_policy if not fsdp_config.pure_bf16 else None
+        #     ),
+        #     sharding_strategy=fsdp_config.sharding_strategy,
+        #     device_mesh=hsdp_device_mesh_plan,
+        #     device_id=device_id,
+        #     limit_all_gathers=True,
+        #     sync_module_states=train_config.low_cpu_fsdp,
+        #     param_init_fn=(
+        #         (
+        #             lambda module: module.to_empty(
+        #                 device=torch.device("cuda"), recurse=False
+        #             )
+        #         )
+        #         if train_config.low_cpu_fsdp and rank != 0
+        #         else None
+        #     ),
+        # )
         if fsdp_config.fsdp_activation_checkpointing:
             model.enable_input_require_grads()
             model.gradient_checkpointing_enable()
@@ -307,7 +308,6 @@ def main(**kwargs):
     )
     if not train_config.enable_fsdp or rank == 0:
         print(f"--> Training Set Length = {len(dataset_train)}")
-
     dataset_val = get_preprocessed_dataset(
         dataset_processer,
         dataset_config,
@@ -363,7 +363,6 @@ def main(**kwargs):
             pin_memory=True,
             **val_dl_kwargs,
         )
-        print(f"--> Num of Validation Set Batches loaded = {len(eval_dataloader)}")
         if len(eval_dataloader) == 0:
             raise ValueError(
                 f"The eval set size is too small for dataloader to load even one batch. Please increase the size of eval set. ({len(eval_dataloader)=})"

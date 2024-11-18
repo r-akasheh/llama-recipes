@@ -15,6 +15,7 @@ class LengthBasedBatchSampler(torch.utils.data.BatchSampler):
             self.lengths = [len(d[first_key]) for d in data_source]
         else:
             self.lengths = [len(d) for d in data_source]
+        
         self.batch_size = batch_size
         self.drop_last = drop_last
         self.shuffle = shuffle
@@ -23,9 +24,7 @@ class LengthBasedBatchSampler(torch.utils.data.BatchSampler):
         ids = np.argsort(self.lengths, kind='mergesort')
         if self.drop_last:
             ids = ids[:len(ids) // self.batch_size * self.batch_size]
-
         batches = [ids[i:i+self.batch_size] for i in range(0, len(ids), self.batch_size)]
-
         if self.shuffle:
             random.shuffle(batches)
 

@@ -18,6 +18,7 @@ def replace_target(target,seq):
         if seq[i:i+3] == target:
             seq[i],seq[i+1],seq[i+2] = -100,-100,-100
     return seq
+
 def tokenize_dialogs(dialogs, images, processor):
     text_prompt = processor.apply_chat_template(dialogs)
     batch = processor(images=images, text=text_prompt,padding = True, return_tensors="pt")

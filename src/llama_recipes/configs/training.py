@@ -32,7 +32,7 @@ class train_config:
     peft_method: str = "lora" # None, llama_adapter (Caution: llama_adapter is currently not supported with FSDP)
     use_peft: bool=False # use parameter efficient fine tuning
     from_peft_checkpoint: str="" # if not empty and use_peft=True, will load the peft checkpoint and resume the fine-tuning on that checkpoint
-    output_dir: str = "PATH/to/save/PEFT/model"
+    output_dir: str = "/data/finetuned_models"
     freeze_layers: bool = False
     num_freeze_layers: int = 1
     quantization: str = None
@@ -48,3 +48,4 @@ class train_config:
     flop_counter_start: int = 3 # The step to start profiling, default is 3, which means after 3 steps of warmup stage, the profiler will start to count flops.
     use_profiler: bool = False # Enable pytorch profiler, can not be used with flop counter at the same time.
     profiler_dir: str = "PATH/to/save/profiler/results" # will be used if using profiler
+    use_wm: bool = False # Enable using World Model for extract features

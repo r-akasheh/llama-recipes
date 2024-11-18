@@ -1,0 +1,5 @@
+
+{
+    "word": "The robot's current task goal is to put the cup from the counter and place it into the sink. Answer the question with one word. Based on the last image, is the task success or failure?", 
+    "sentence": "You are an assistant that evaluates tasks and responds exclusively with one of the following two statements:1. `the task is a success`2. `the task is a failure`. Please provide only one of these responses based on the input provided. Do not include any additional text, explanations, or information.Input: The robot attempted to pick up the cup from the counter and placed in the sink"
+}
