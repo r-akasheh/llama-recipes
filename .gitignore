@@ -9,3 +9,5 @@ artifacts/
 *.hdf5
 **/*.hdf5
 mllama/*
+*.mp4
+*.csv

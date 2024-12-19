@@ -432,6 +432,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
             else: 
                 obs_space[key] = Box(0, 1, shape = value)
         obs_space = Dict(obs_space)
+        print('loading world model from ckpt path', wm_config.from_ckpt)
         self.wm_model = Dreamer.from_pretrained(path = wm_config.from_ckpt, obs_space = obs_space,
                                                 act_space = action_space,
                                                 config = wm_config,
@@ -440,7 +441,8 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
                                                 expert_dataset= None).to(torch.float32)
         self.wm_model.requires_grad_(requires_grad=False)
         self.wm_model.eval()
-    def process_batch_vision(self, images, states, actions, is_first, is_terminal, mode = 'all'):
+        
+    def process_batch_vision(self, images, states, actions, is_first, is_terminal, actual_lengths):
         dict = {}
         # states = torch.tensor(states)
         # actions = torch.tensor(actions)
@@ -451,8 +453,9 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         # is_terminal = torch.tensor(is_terminal)
         # for i in range(length):
             # for key in images:
-        dict['robot0_eye_in_hand_image'] = images[:,:,:H//2,]
-        dict['robot0_agentview_front_image'] = images[:,:,H//2:,]    
+        img_keys = self.wm_config['defaults']['obs_keys']
+        dict[img_keys[0]] = images[:,:,:H//2,]
+        dict[img_keys[1]] = images[:,:,H//2:,]    
         # for key in states:
             # dict[key] = states[key]
         # dict['robot0_eef_pos'] = states[:,:, :3]
@@ -464,9 +467,17 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         dict['is_terminal'] = is_terminal[:, :, 0]
         # for key in actions:
             # dict[key] = actions[key]
-        batch_embeds = self.wm_model._wm.get_latent(dict, mode=mode)
+        batch_embeds = self.wm_model._wm.get_latent(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
         return batch_embeds
     
+    def init_dataset_config(self, config):
+        self.latent_mode = config.latent_mode 
+        self.num_history_images = config.num_history_images
+        self.imagined_steps = config.imagined_steps
+        self.num_images = config.num_images
+        self.sample_size = config.sample_size
+        self.start_index = config.start_index
+        
     def prepare_inputs_for_generation(
         self,
         input_ids=None,
@@ -478,6 +489,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         states = None,
         is_first = None,
         is_terminal = None,
+        lengths = None,
         aspect_ratio_ids=None,
         aspect_ratio_mask=None,
         cross_attention_mask=None,
@@ -538,6 +550,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
             model_inputs['states'] = states#.to(torch.bfloat16)
             model_inputs['is_first'] = is_first#.to(torch.bfloat16)
             model_inputs['is_terminal'] = is_terminal#.to(torch.bfloat16)
+            model_inputs['lengths'] = lengths#.to(torch.bfloat16)
             model_inputs["aspect_ratio_ids"] = aspect_ratio_ids
             model_inputs["aspect_ratio_mask"] = aspect_ratio_mask
 
@@ -554,6 +567,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         actions: Optional[torch.FloatTensor] = None,
         is_first: Optional[torch.BoolTensor] = None,
         is_terminal: Optional[torch.BoolTensor] = None,
+        lengths: Optional[torch.LongTensor] = None,
         aspect_ratio_mask: Optional[torch.Tensor] = None,
         aspect_ratio_ids: Optional[torch.Tensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
@@ -641,7 +655,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
             #     output_attentions=output_attentions,
             #     return_dict=return_dict,
             # )
-            vision_outputs = self.process_batch_vision(images = pixel_values, actions = actions, states= states, is_first = is_first, is_terminal = is_terminal)
+            vision_outputs = self.process_batch_vision(images = pixel_values, actions = actions, states= states, is_first = is_first, is_terminal = is_terminal, actual_lengths = lengths)
             # num_tokens = vision_outputs.shape[1]
             origin_vision_outputs = self.embed_to_img_projector(vision_outputs.to(self.dtype))
             if self.use_additional_projection:
@@ -807,9 +821,9 @@ class MllamaWMImageProcessor(BaseImageProcessor):
     #     batch_embeds = self.model.get_latent(dict, mode=mode)
     #     return batch_embeds
     
-    def __call__(self, images, states, actions, is_first, is_terminal, **kwargs) -> BatchFeature:
+    def __call__(self, images, states, actions, is_first, is_terminal, lengths, **kwargs) -> BatchFeature:
         """Preprocess an image or a batch of images. with actions and states, is_first"""
-        return self.preprocess(images, states, actions, is_first, is_terminal, **kwargs)
+        return self.preprocess(images, states, actions, is_first, is_terminal,lengths, **kwargs)
     def preprocess(
         self,
         images: ImageInput,
@@ -817,6 +831,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
         actions: np.ndarray,
         is_first: np.ndarray,
         is_terminal: np.ndarray,
+        lengths: np.ndarray,
         do_convert_rgb: Optional[bool] = None,
         do_resize: Optional[bool] = None,
         # size: Optional[Dict[str, int]] = None,
@@ -923,6 +938,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
                 'actions': actions,
                 'is_first': is_first,
                 'is_terminal': is_terminal,
+                'lengths': lengths,
                 # "aspect_ratio_ids": aspect_ratio_ids,
                 # "aspect_ratio_mask": aspect_ratio_mask,
             },
@@ -1108,6 +1124,7 @@ class MllamaWMProcessor(ProcessorMixin):
         self.chat_template = tokenizer.chat_template
         super().__init__(image_processor, tokenizer)
     
+    
     # @classmethod
     # def from_pretrained(
     #     cls,
@@ -1189,6 +1206,13 @@ class MllamaWMProcessor(ProcessorMixin):
 
     #         args.append(attribute_class.from_pretrained(pretrained_model_name_or_path, **kwargs))
     #     return args
+    def init_dataset_config(self, config) -> None:
+        self.latent_mode = config.latent_mode 
+        self.num_history_images = config.num_history_images
+        self.imagined_steps = config.imagined_steps
+        self.num_images = config.num_images
+        self.start_index = config.start_index
+        
     def __call__(
         self,
         images: Optional[ImageInput] = None,
@@ -1196,6 +1220,7 @@ class MllamaWMProcessor(ProcessorMixin):
         actions: Optional[np.ndarray] = None,
         is_first: Optional[np.ndarray] = None,
         is_terminal: Optional[np.ndarray] = None,   
+        lengths: Optional[np.ndarray] = None,
         text: Optional[Union[TextInput, PreTokenizedInput, List[TextInput], List[PreTokenizedInput]]] = None,
         # audio=None,
         # videos=None,
@@ -1256,7 +1281,6 @@ class MllamaWMProcessor(ProcessorMixin):
             _ = text_kwargs.pop("padding_side", None)  # hack until padding-side is an accepted kwarg by tokenizers
             encoding = self.tokenizer(text, **text_kwargs)
             data.update(encoding)
-
         n_images_in_images = [0]
         if images is not None:
             images = make_list_of_images(images)
@@ -1269,16 +1293,20 @@ class MllamaWMProcessor(ProcessorMixin):
                 raise ValueError(
                     "If a batch of text is provided, there should be either no images or at least one image per sample"
                 )
-            if sum(n_images_in_images) != sum(n_images_in_text):
+            if n_images_in_images[0] != self.num_history_images + self.imagined_steps + self.start_index and n_images_in_images[0] != self.num_history_images + self.imagined_steps and sum(n_images_in_images) != sum(n_images_in_text) and n_images_in_images[0] != self.num_history_images and n_images_in_images[0] != self.start_index + self.num_history_images:
                 if images is None:
                     raise ValueError("No image were provided, but there are image tokens in the prompt")
                 else:
                     raise ValueError(
-                        f"The number of image token ({sum(n_images_in_text)}) should be the same as in the number of provided images ({sum(n_images_in_images)})"
+                        f"The number of image token (either {n_images_in_text[0]} or {self.num_history_images} or {self.num_history_images+self.imagined_steps} or {self.num_history_images + self.imagined_steps + self.start_index} or {self.start_index + self.num_history_images}) should be the same as in the number of provided images ({n_images_in_images[0]})"
                     )
+            if n_images_in_text[0] != self.num_images:
+                raise ValueError(
+                    f"The number of image token ({n_images_in_text[0]}) in text should be the same as the number of image latent to generate({self.num_images})"
+                )
 
         if images is not None:
-            image_features = self.image_processor(images, states, actions, is_first, is_terminal, **images_kwargs)
+            image_features = self.image_processor(images, states, actions, is_first, is_terminal, lengths, **images_kwargs)
             num_tiles = image_features.pop("num_tiles")
             data.update(image_features)
 

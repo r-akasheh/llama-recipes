@@ -72,7 +72,7 @@ from transformers.models.mllama.modeling_mllama import (
 
 def process_config():
     yaml.YAML(typ="safe", pure=True)
-    configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_config.yaml').read_text())
+    configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
     # final_config = Config(configs['defaults'])
     return configs
 
@@ -114,6 +114,14 @@ def generate_text_from_image(
             end_index = assistant_output.find(end_header_id)
             cleaned_output = assistant_output[:end_index].strip().lower()
             cleaned_output = cleaned_output.replace(".", "")
+            if "fail" in cleaned_output:
+                cleaned_output = "failure"
+            elif "success" in cleaned_output:
+                cleaned_output = "success"
+            elif "normal" in cleaned_output:
+                cleaned_output = "normal"
+            else:
+                cleaned_output = "none"
         predictions.append(cleaned_output)
     return ground_truth_labels, predictions
 
@@ -151,18 +159,24 @@ def eval(model, device_id, val_dl_kwargs,processor, dataset_config,  train_confi
         predictions.extend(prediction)
     ## compute the matrix, precision, recall, fpr, npr
     ## the labels are success or failure, the predictions are success or failure
-    print('labels', labels) 
-    print('predictions', predictions)
-    labels = torch.tensor([1 if 'success' in label else 0 for label in labels])
-    predictions = torch.tensor([1 if 'success' in prediction else 0 for prediction in predictions])
+    # print('labels', labels) 
+    # print('predictions', predictions)
+    labels = torch.tensor([1 if 'success' in label or 'normal' in label else 0 for label in labels])
+    predictions = torch.tensor([1 if 'success' in prediction or 'normal' in prediction else 0 for prediction in predictions])
     print('labels', labels)
     print('predictions', predictions)
     class_acc, matrix = confusion_matrix(labels, predictions, 2)
-    results = {"class_acc_fail": class_acc[0], 'class_acc_success': class_acc[1], 
-                'class_acc_fnr':matrix[1,0], 'class_acc_fpr':matrix[0,1]}
+    ## convert tensor to numpy array of class_acc, matrix
+    class_acc = class_acc.cpu().numpy()
+    matrix = matrix.cpu().numpy()
+    results = {"TN": class_acc[0], 'TP': class_acc[1], 
+                'FN':matrix[1,0], 'FP':matrix[0,1]}
     overall_acc = (labels == predictions).sum() / labels.size(0)
+    ## dump the results in json
+  
     print("results", results)
     print('overall_acc', overall_acc)   
+    return results, overall_acc
 
 def fsdp_auto_wrap_policy_with_wm(model, transformer_layer_names, exclude_module_names=[]):
     import functools
@@ -300,16 +314,16 @@ def main(**kwargs):
         if train_config.use_wm:
             is_vision = True
             config = MllamaConfig.from_pretrained(train_config.model_name)
-            # wm_configs = process_config()
+            wm_configs = process_config()
             # edit_config = MllamaWMConfig(config, wm_configs)
-            # config.wm_config = wm_configs
+            config.wm_config = wm_configs
             # config.vision_config['vision_output_dim'] = 512
             # kwargs = dict(vision_output_dim=512)
             # update_config((config.vision_config,), **kwargs)
             model = MllamaForConditionalGenerationWM.from_pretrained(
                     train_config.model_name,
                     torch_dtype=torch.bfloat16,
-                    # config = config,
+                    config = config,
                     use_safetensors=True,
                     device_map=(
                     "auto"
@@ -340,6 +354,7 @@ def main(**kwargs):
                                         use_safetensors=True, 
                                         config = config.wm_config,
                                         new_type='MllamaWMImageProcessor')
+            
                         
         else:
             is_vision = True
@@ -607,6 +622,9 @@ def main(**kwargs):
         elif torch.cuda.is_available():
             model.to("cuda")
     dataset_config = generate_dataset_config(train_config, kwargs)
+    print('dataset config', dataset_config.num_history_images)
+    model.init_dataset_config(dataset_config)
+    processor.init_dataset_config(dataset_config)
     if is_vision:
         dataset_processer = processor
     else:
@@ -722,8 +740,16 @@ def main(**kwargs):
     
     ## add evaluation here to directly evaluate the results of the model
   
-    eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='train')
-    eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='test')
+    results, overall_acc = eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='train')
+    eval_results, eval_overall_acc = eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='test')
+    file_name = f'no_hist_results_test_update_test.csv'
+    # dump the header into the csv if start_index =0, header is group, start_index, type, TN, TP, FN, FP, overall_acc where group is train/test, type is no_hist
+    if dataset_config.start_index == 0:
+        with open(file_name, 'w') as f:
+            f.write('group,start_index,type,history_length,sample_size,TN,TP,FN,FP,overall_acc\n')
+    with open(file_name, 'a') as f:
+        f.write(f'train,{dataset_config.start_index},hist,{dataset_config.start_index},16,{results["TN"]},{results["TP"]},{results["FN"]},{results["FP"]},{overall_acc}\n')
+        f.write(f'test,{dataset_config.start_index},hist,{dataset_config.start_index},16,{eval_results["TN"]},{eval_results["TP"]},{eval_results["FN"]},{eval_results["FP"]},{eval_overall_acc}\n')
 
 
 if __name__ == "__main__":

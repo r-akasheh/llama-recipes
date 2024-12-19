@@ -1,7 +1,7 @@
 import argparse
 import os
 import sys
-
+import wandb
 import torch
 from accelerate import Accelerator
 from PIL import Image as PIL_Image
@@ -39,7 +39,7 @@ DEFAULT_MODEL = "meta-llama/Llama-3.2-11B-Vision-Instruct/custom"
 
 def process_config():
     yaml.YAML(typ="safe", pure=True)
-    configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_config.yaml').read_text())
+    configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
     # final_config = Config(configs['defaults'])
     return configs
 
@@ -50,9 +50,9 @@ def load_model_and_processor(model_name: str, peft_model: str = None):
     if model_name is None:
         model_name = DEFAULT_MODEL
     config = MllamaConfig.from_pretrained(model_name)
-    # wm_configs = process_config()
+    wm_configs = process_config()
     # edit_config = MllamaWMConfig(config, wm_configs)
-    # config.wm_config = wm_configs
+    config.wm_config = wm_configs
     # config.vision_config['vision_output_dim'] = 512
     # kwargs = dict(vision_output_dim=512)
     # update_config((config.vision_config,), **kwargs)
@@ -60,7 +60,7 @@ def load_model_and_processor(model_name: str, peft_model: str = None):
     model = MllamaForConditionalGenerationWM.from_pretrained(
             model_name,
             torch_dtype=torch.bfloat16,
-            # config = config,
+            config = config,
             use_safetensors=True,
             device_map=device,
         )
@@ -126,12 +126,12 @@ def generate_text_from_image(
             cleaned_output = cleaned_output.replace(".", "")
             if use_sentence:
                  print('cleaned_output', cleaned_output)
-            if "failure" in cleaned_output:
-                cleaned_output = "failure"
-            elif "success" in cleaned_output:
-                cleaned_output = "success"
-            else:
-                cleaned_output = "none"
+            # if "failure" in cleaned_output:
+            #     cleaned_output = "failure"
+            # elif "success" in cleaned_output:
+            #     cleaned_output = "success"
+            # else:
+            #     cleaned_output = "none"
                 
         predictions.append(cleaned_output)
     return ground_truth_labels, predictions
@@ -159,7 +159,8 @@ def main(
         model, processor = load_model_and_processor(kwargs['model_name'],kwargs['peft_model_name'])
     else: 
         model, processor = load_model_and_processor(kwargs['model_name'])
-
+    model.init_dataset_config(dataset_config)
+    processor.init_dataset_config(dataset_config)
     dataset = get_preprocessed_dataset(processor, dataset_config, split=dataset_config.test_split)
     val_dl_kwargs = get_dataloader_kwargs(
         train_config, dataset, processor, dataset_config.test_split
@@ -188,8 +189,8 @@ def main(
     print('labels', labels) 
     print('predictions', predictions)
     if kwargs['use_sentence']:
-        labels = torch.tensor([1 if 'success' in label else 0 for label in labels])
-        predictions = torch.tensor([1 if 'success' in prediction else 0 for prediction in predictions])
+        labels = torch.tensor([1 if 'normal' in label or 'success' in label else 0 for label in labels])
+        predictions = torch.tensor([1 if 'normal' in label  or 'success' in prediction else 0 for prediction in predictions])
 
     else:
         labels = torch.tensor([1 if label == 'success' else 0 for label in labels])
@@ -240,4 +241,6 @@ if __name__ == "__main__":
         # args.image_path, args.prompt_text, args.temperature, args.top_p, args.model_name
     # )
     # mp.set_start_method("spawn")
+    # wandb.init(project='llama_recipes')
+    
     fire.Fire(main)

@@ -52,18 +52,24 @@ def load_model_and_processor(model_name: str, peft_model: str = None):
 
 
 def generate_text_from_image(
-    model, processor, batch, temperature: float, top_p: float
+    model, processor, batch, index, temperature: float, top_p: float
 ):
     """
     Generate text from an image using the model and processor.
     """
+    # images = batch["images"]
+    ## delete the image key from the inputs
+    # del batch['images']
     inputs = batch.to(device)
     temperature = 0.0
     # top_p = 0.9
     start_time = time.time()
+ 
     outputs = model.generate(
         **inputs, 
         # temperature = temperature, 
+        temperature = 0.01,
+        # do_sample = False,
         # top_p = top_p,
         max_new_tokens=10 #512
     )
@@ -73,11 +79,14 @@ def generate_text_from_image(
     labels = batch['labels']
     ground_truth_labels = []
     for label in labels:
-        ground_truth_labels.append(label.lower())
+        if 'success' in label:
+            ground_truth_labels.append('success')
+        elif 'failure' in label:
+            ground_truth_labels.append('failure')
+        # ground_truth_labels.append(label.lower())
     start_header_id = "<|start_header_id|>assistant<|end_header_id|>"
     end_header_id = "<|eot_id|>"
     ## check if the start_header_id is in the output
-    
     ## save prediction as a list
     predictions = []
     for output in outputs:
@@ -99,6 +108,14 @@ def generate_text_from_image(
                 cleaned_output = "none"
                 
         predictions.append(cleaned_output)
+    # for i in range(len(ground_truth_labels)):
+        # if ground_truth_labels[i] !=  predictions[i]:
+            ## save image
+            # image = images[i][0]
+            # image = image.permute(1,2,0)
+            # image = image.cpu().numpy()
+            # image = PIL_Image.fromarray(image)
+            # image.save(f'./{ground_truth_labels[i]}_{predictions[i]}_{index + i}.png')
     return ground_truth_labels, predictions
 
 def confusion_matrix(y_true, y_pred, num_classes):
@@ -144,8 +161,11 @@ def main(
         )
     labels = []
     predictions = []
+    index = 0
     for batch in eval_dataloader:
-        label, prediction = generate_text_from_image(model, processor, batch, kwargs['temperature'], kwargs['top_p'])
+        print('batch from eval dataloader', batch.keys())
+        label, prediction = generate_text_from_image(model, processor, batch, index, kwargs['temperature'], kwargs['top_p'])
+        index += 2
         labels.extend(label)
         predictions.extend(prediction)
     ## compute the matrix, precision, recall, fpr, npr
@@ -155,9 +175,9 @@ def main(
     labels = torch.tensor([1 if "success" in label else 0 for label in labels])
     prediction_tensor = []
     for prediction in predictions:
-        if prediction == 'success':
+        if "success" in prediction:
             prediction_tensor.append(1)
-        elif prediction == 'failure':
+        elif "failure" in prediction:
             prediction_tensor.append(0)
         else:
             prediction_tensor.append(2)

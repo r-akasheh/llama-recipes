@@ -1,5 +1,7 @@
 
 {
-    "word": "", 
-    "sentence": "the task is a "
+    "word": {"success": "success", "failure": "failure"},
+    "sentence": {"success":"the task is a success", "failure": "the task is a failure"},
+    "snippet": {"success":"the robot executes the task normally towards the goal" , "failure":"the robot fails and is unlikely to reach the goal"}
 }
+

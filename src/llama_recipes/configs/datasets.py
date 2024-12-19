@@ -35,7 +35,11 @@ class custom_dataset:
     answer_type: str = 'sentence' # sentence/word/explanation
     latent_mode: str = 'all' # all = z + h, z = z only, h = h only
     num_images: int = 1 ## number of images used from every trajectory (maximum 1500)
+    num_history_images: int = 1 ## number of history images used from every trajectory (maximum 1500)
     imagined_steps: int = 0 ## number of imagined steps, default is 0 (no imagined steps), the maximum is num_images - 1
+    stride_size: int = 60 ## the chunk size of the trajectory
+    sample_size: int = 0 ## 0 means all the sample, otherwise only feed the number of samples into the model
+    start_index: int = 0 ## the starting index of the trajectory
     
 @dataclass
 class llamaguard_toxicchat_dataset:
