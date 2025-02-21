@@ -18,13 +18,14 @@ from torch.distributed.fsdp.sharded_grad_scaler import ShardedGradScaler
 from tqdm import tqdm
 from transformers import LlamaTokenizer
 import json
-
+from llama_recipes.utils.dataset_utils import get_custom_eval_data_collator
 
 from llama_recipes.model_checkpointing import save_fsdp_model_checkpoint_full, save_model_and_optimizer_sharded, save_optimizer_checkpoint, save_peft_checkpoint, save_model_checkpoint
 from llama_recipes.policies import fpSixteen,bfSixteen, get_llama_wrapper
 from llama_recipes.utils.memory_utils import MemoryTrace
 from accelerate.utils import is_xpu_available, is_ccl_available
 from llama_recipes.utils.flop_utils import FlopMeasure
+# from llama_recipes.finetuning_wm import eval
 def set_tokenizer_params(tokenizer: LlamaTokenizer):
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
@@ -66,8 +67,241 @@ def profile(cfg, local_rank=None):
         torch_profiler = contextlib.nullcontext()
         yield None
 
+def calculate_metrics(predicted, ground_truth):
+    """
+    Calculate Exact Match, Precision, Recall, F1 Score, and Jaccard Similarity
+    given two lists as input.
 
-def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_scheduler, gradient_accumulation_steps, train_config, fsdp_config=None, local_rank=None, rank=None, wandb_run=None):
+    Args:
+        predicted (list): List of predicted labels
+        ground_truth (list): List of ground truth labels
+
+    Returns:
+        dict: A dictionary containing all calculated metrics
+    """
+    # Convert lists to sets for easier comparison
+    predicted_set = set(predicted)
+    ground_truth_set = set(ground_truth)
+
+    # Exact Match
+    exact_match = 1 if predicted_set == ground_truth_set else 0
+
+    # Precision (Avoiding division by zero)
+    true_positives = len(predicted_set & ground_truth_set)
+    false_positives = len(predicted_set - ground_truth_set)
+    false_negatives = len(ground_truth_set - predicted_set)
+
+    if (true_positives + false_positives) > 0:
+        precision = true_positives / (true_positives + false_positives)
+    else:
+        precision = 0
+
+    # Recall (Avoiding division by zero)
+    if (true_positives + false_negatives) > 0:
+        recall = true_positives / (true_positives + false_negatives)
+    else:
+        recall = 0
+
+    # F1 Score (Avoiding division by zero)
+    if (precision + recall) > 0:
+        f1_score = (2 * precision * recall) / (precision + recall)
+    else:
+        f1_score = 0
+
+    # Jaccard Similarity (Avoiding division by zero)
+    if len(predicted_set | ground_truth_set) > 0:
+        jaccard_similarity = len(predicted_set & ground_truth_set) / len(predicted_set | ground_truth_set)
+    else:
+        jaccard_similarity = 0
+
+    # Return results as a dictionary
+    return {
+        "Exact Match": exact_match,
+        "Precision": precision,
+        "Recall": recall,
+        "F1 Score": f1_score,
+        "Jaccard Similarity": jaccard_similarity
+    }
+
+def generate_text_from_image(
+    model, processor, batch, device_id, temperature: float, top_p: float
+):
+    """
+    Generate text from an image using the model and processor.
+    """
+    inputs = batch.to(device_id)
+    # inputs = batch
+    temperature = 0.0
+    # top_p = 0.9
+    # start_time = time.time()
+    outputs = model.generate(
+        **inputs, 
+        # temperature = temperature, 
+        # top_p = top_p,
+        max_new_tokens=50 #512
+    )
+    # print("the inference time is", time.time() - start_time)
+    #  Clean up the output to remove system tokens
+    ## check where  <|start_header_id|>assistant<|end_header_id|> first occur in the string output
+    labels = batch['labels']
+    ground_truth_labels = []
+    for label in labels:
+        ground_truth_labels.append(label.lower())
+    start_header_id = "<|start_header_id|>assistant<|end_header_id|>"
+    end_header_id = "<|eot_id|>"
+    ## check if the start_header_id is in the output
+    
+    ## save prediction as a list
+    predictions = []
+    for output in outputs:
+        raw_output = processor.decode(output)
+
+        if start_header_id in raw_output:
+            start_index = raw_output.find(start_header_id)
+            assistant_output = raw_output[start_index + len(start_header_id):].strip()
+            end_index = assistant_output.find(end_header_id)
+            cleaned_output = assistant_output[:end_index].strip().lower()
+            cleaned_output = cleaned_output.replace(".", "")
+            # if "fail" in cleaned_output:
+            #     cleaned_output = "failure"
+            # elif "success" in cleaned_output:
+            #     cleaned_output = "success"
+            # elif "normal" in cleaned_output:
+            #     cleaned_output = "normal"
+            # else:
+            #     cleaned_output = "none"
+        predictions.append(cleaned_output)
+    return ground_truth_labels, predictions
+
+def confusion_matrix(y_true, y_pred, num_classes):
+    conf_matrix = torch.zeros(num_classes, num_classes, dtype=torch.int64)
+    for t, p in zip(y_true.view(-1), y_pred.view(-1)):
+        conf_matrix[t.long(), p.long()] += 1
+    conf_matrix_norm = conf_matrix / conf_matrix.sum(axis=1, keepdims=True)
+    conf_matrix_no_nan = torch.where(torch.isnan(conf_matrix_norm), torch.zeros_like(conf_matrix_norm), conf_matrix_norm)
+    return torch.diag(conf_matrix_no_nan), conf_matrix_no_nan
+
+def task_specific_metric(text, task_name="GraspCup"):
+    if 'cup' in task_name.lower():
+        keywords = {
+            0: ["handle", "grasp handle", "by the handle"],
+            1: ["inside", "interior", "inner", "rim", "by the rim", "within"],
+            2: ["fail", "unable", "struggle", "incomplete",  "did not", "could not", "cannot", "does not", "unsuccessful", "ineffective", "not succeed", "not manage"]
+        }
+    elif 'bag' in task_name.lower():
+        keywords = {
+            2: ["fail", "unable", "struggle", "did not", "could not", "does not", "cannot", "incomplete", "unsuccessful", "trouble", "not succeed", "not manage", "ineffective"],
+            0: ["corner", "edge", "side", "outer", "border"],
+            1: ["center", "midsection", "middle", "central", "core", "midpoint"],
+        }
+    elif 'fork' in task_name.lower():
+        if 'bowl' in text:
+            keywords = {
+                1: ["fail", "unable", "struggle", "did not", "could not", "does not", "cannot", "outside", "incomplete", "unsuccessful", "trouble", "not succeed", "not manage", "ineffective"],
+                0: ["inside", "inner", "in", ""]
+            }
+        else: 
+            
+            keywords = {
+                2: ["fail", "unable", "struggle", "did not", "could not", "does not", "cannot", "incomplete", "unsuccessful", "trouble", "not succeed", "not manage", "ineffective"],
+                0: ["handle"],
+                1: ["tines", "prong"]
+            }
+    for label, terms in keywords.items():
+        if any(term in text.lower() for term in terms):
+            return label
+    return 3
+def eval(model, eval_dataloader,device_id, processor, dataset_config,split): 
+    labels = []
+    predictions = []
+    for batch in eval_dataloader:
+        label, prediction = generate_text_from_image(model, processor, batch,device_id, temperature=0.0, top_p=0.9)
+        labels.extend(label)
+        predictions.extend(prediction)
+    ## compute the matrix, precision, recall, fpr, npr
+    ## the labels are success or failure, the predictions are success or failure
+    # print('labels', labels) 
+    # print('predictions', predictions)
+    if dataset_config.answer_type == 'snippet':
+        labels_num = torch.tensor([1 if 'success' in label or 'normal' in label else 0 for label in labels])
+        predictions_num = torch.tensor([1 if 'success' in prediction or 'normal' in prediction else 0 for prediction in predictions])
+        class_acc, matrix = confusion_matrix(labels_num, predictions_num, 2)
+        results = {"TN": class_acc[0], 'TP': class_acc[1],
+                    'FN':matrix[1,0], 'FP':matrix[0,1]}
+        overall_acc = (labels_num == predictions_num).sum() / labels_num.size(0)
+    
+    elif dataset_config.answer_type == 'behavior':
+        ## map handle to 0, rim to 1, failure to 2
+        task_name = 'GraspCup' if 'cup' in dataset_config.data_path else 'GraspBag'
+        if task_name == 'GraspCup': 
+            
+            labels_num = torch.tensor([0 if 'handle' in label else 1 if 'interior' in label else 2 for label in labels])
+            predictions_num = torch.tensor([0 if 'handle' in prediction else 1 if 'interior' in prediction else 2 for prediction in predictions])
+        elif task_name == 'GraspBag':
+            labels_num = torch.tensor([0 if 'edge' in label else 1 if 'middle' in label else 2 for label in labels])
+            predictions_num = torch.tensor([0 if 'edge' in prediction else 1 if 'middle' in prediction else 2 for prediction in predictions])
+        print('labels', labels_num)
+        print('predictions', predictions_num)
+        class_acc, matrix = confusion_matrix(labels_num, predictions_num, 3)
+        results = {"class_handle": class_acc[0], 'class_rim': class_acc[1], 'class_failure': class_acc[2],
+                   "matrix": matrix}
+        overall_acc = (labels_num == predictions_num).sum() / labels_num.size(0)
+    elif dataset_config.answer_type == "category":
+        results_table = {}
+        for i, label in enumerate(labels):
+            label_list = json.loads(label)
+            pred_list = json.loads(predictions[i])
+            if split == 'test':
+                print('label_list', label_list)
+                print('pred_list', pred_list)
+            if not isinstance(pred_list, list):
+                print('pred_list_wrong', pred_list)
+                continue 
+            
+            results = calculate_metrics(label_list, pred_list)
+            for key in results.keys():
+                if key not in results_table:
+                    results_table[key] = []
+                results_table[key].append(results[key])
+        ## average 
+        results = {key: sum(value) / len(value) for key, value in results_table.items()}
+        overall_acc = sum(results_table['Exact Match']) / len(results_table['Exact Match'])
+        print('results', results)
+        print('overall_acc', overall_acc)
+            ## compute the overlapped regions between two list
+    elif dataset_config.answer_type == "open-word":
+        label_nums = []
+        prediction_nums = []
+        task_name = 'GraspCup' if 'cup' in dataset_config.data_path else 'GraspBag'
+        for label in labels:
+            label_num = task_specific_metric(label, task_name=task_name)
+            if label_num == 3:
+                print('label', label)
+            label_nums.append(label_num)
+        for prediction in predictions:
+            # if split == 'test':
+                # print('prediction', prediction)
+            prediction_num = task_specific_metric(prediction, task_name=task_name)
+            if prediction_num == 3:
+                print('prediction', prediction)
+            prediction_nums.append(prediction_num)
+        labels_nums = torch.tensor(label_nums)
+        prediction_nums = torch.tensor(prediction_nums)
+        print('labels', labels_nums)
+        print('predictions', prediction_nums)
+        class_acc, matrix = confusion_matrix(labels_nums, prediction_nums, 4)
+        results = {"class_handle": class_acc[0], 'class_rim': class_acc[1], 'class_failure': class_acc[2],
+                   'class_unknown': class_acc[3], "matrix": matrix}
+        overall_acc = (labels_nums == prediction_nums).sum() / labels_nums.size(0)
+    else: 
+        class_acc, matrix = confusion_matrix(labels_num, predictions_num, 2)
+        results = {"TN": class_acc[0], 'TP': class_acc[1], 
+                    'FN':matrix[1,0], 'FP':matrix[0,1]}
+        overall_acc = (labels_num == predictions_num).sum() / labels.size(0)
+    print("results", results)
+    print('overall_acc', overall_acc)   
+    return results, overall_acc
+def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_scheduler, gradient_accumulation_steps, train_config, fsdp_config=None, local_rank=None, rank=None, wandb_run=None, processor = None, dataset_config = None, val_dl_kwargs = {}, dataset=None):
     """
     Trains the model on the given dataloader
 
@@ -93,7 +327,19 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
     if train_config.enable_fsdp:
         world_size = int(os.environ["WORLD_SIZE"])
 
-
+    # custom_data_collator = get_custom_data_collator(processor, dataset_config)
+    if dataset_config is not None:
+        custom_data_collator = get_custom_eval_data_collator(processor, dataset_config)
+        if custom_data_collator:
+            print("custom_data_collator is used")
+            val_dl_kwargs["collate_fn"] = custom_data_collator
+            
+        custom_eval_dataloader = torch.utils.data.DataLoader(
+                dataset,
+                num_workers=train_config.num_workers_dataloader,
+                pin_memory=True,
+                **val_dl_kwargs,
+            )
 
     autocast = torch.cuda.amp.autocast if train_config.use_fp16 else nullcontext
     train_prep = []
@@ -109,6 +355,7 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
         train_step_loss = []
         val_step_loss = []
         val_step_perplexity = []
+        val_step_accuracy = []
 
     epoch_times = []
     checkpoint_times = []
@@ -118,6 +365,8 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
     max_steps_reached = False  # Flag to indicate max training steps reached
     # Start the training loop
     for epoch in range(train_config.num_epochs):
+        # results_eval, overall_acc = eval(model, custom_eval_dataloader, local_rank, processor, dataset_config, split='test')
+        
         print(f"Starting epoch {epoch}/{train_config.num_epochs}")
         print(f"train_config.max_train_step: {train_config.max_train_step}")
         # stop when the maximum number of training steps is reached
@@ -222,11 +471,14 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
         lr_scheduler.step()
         should_save_model = train_config.save_model
         if train_config.run_validation:
+            # results_eval, overall_acc = eval(model, custom_eval_dataloader, local_rank, processor, dataset_config, split='test')
+            # print('results_eval', results_eval)
             eval_ppl, eval_epoch_loss, temp_val_loss, temp_step_perplexity = evaluation(model, train_config, eval_dataloader, local_rank, tokenizer, wandb_run)
             if train_config.save_metrics:
                 val_step_loss.extend(temp_val_loss)
                 val_step_perplexity.extend(temp_step_perplexity)
-            should_save_model = train_config.save_model and eval_epoch_loss < best_val_loss
+                # val_step_accuracy.append(overall_acc)
+            should_save_model = train_config.save_model # and eval_epoch_loss < best_val_loss
         
         checkpoint_start_time = time.perf_counter()
         if should_save_model:
@@ -238,7 +490,7 @@ def train(model, train_dataloader,eval_dataloader, tokenizer, optimizer, lr_sche
                         print(f"we are about to save the PEFT modules")
                 else:
                     print(f"we are about to save the PEFT modules")
-                save_peft_checkpoint(model, train_config.output_dir)
+                save_peft_checkpoint(model, train_config.output_dir + f"/peft_checkpoint_{epoch+1}")
                 if train_config.enable_fsdp:
                     if rank==0:
                         print(f"PEFT modules are saved in {train_config.output_dir} directory")

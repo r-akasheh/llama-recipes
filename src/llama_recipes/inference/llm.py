@@ -15,6 +15,9 @@ from typing import Callable
 
 import openai
 from typing_extensions import override
+from PIL import Image
+import base64
+from io import BytesIO
 
 NUM_LLM_RETRIES = 10
 MAX_TOKENS = 1000
@@ -123,7 +126,47 @@ class OPENAI(LLM):
     def valid_models(self) -> list[str]:
         return ["gpt-3.5-turbo", "gpt-4"]
 
+class OPENAIVLM(LLM):
+    """Accessing OPENAI"""
 
+    def __init__(self, model: str, api_key: str) -> None:
+        super().__init__(model, api_key)
+        self.client = openai.OpenAI(api_key=api_key)  # noqa
+    def encode_image(self, image):
+        pil_image = Image.fromarray(image)
+        buffered = BytesIO()
+        pil_image.save(buffered, format="JPEG")
+        return base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+    @override
+    def query(self, prompt: str, image) -> str:
+        # Best-level effort to suppress openai log-spew.
+        # Likely not work well in multi-threaded environment.
+        level = logging.getLogger().level
+        logging.getLogger().setLevel(logging.WARNING)
+        
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant that describes robot behaviors."},
+            {"role": "user", "content": "Here are three images with the time order and a task description. Please generate a one-sentence description of the robot's behavior, focusing on which part of the mug it grasps and touches, e.g. rim, handle, etc."},
+            {"role": "user", "content": task_description},
+            {"role": "user", "content": [   {"type": "image_url", "image_url": {"url" :f"data:image/jpeg;base64,{start_image}"}},
+                                         {"type": "image_url", "image_url": {"url":f"data:image/jpeg;base64,{middle_image}"}},
+                {"type": "image_url", "image_url": {"url":f"data:image/jpeg;base64,{end_image}"}}]}],
+                # "type": "image", "image": start_image}, {"type": "image", "image": end_image}]}],
+        max_tokens=100
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                # {"role": "user", "content": prompt},
+            ],
+            max_tokens=MAX_TOKENS,
+        )
+        logging.getLogger().setLevel(level)
+        return response.choices[0].message.content
+
+    @override
+    def valid_models(self) -> list[str]:
+        return ["gpt-3.5-turbo", "gpt-4"]
 class ANYSCALE(LLM):
     """Accessing ANYSCALE"""
 

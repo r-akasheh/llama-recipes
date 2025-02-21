@@ -134,7 +134,8 @@ def tokenize_dialogs(dialogs, images, processor, labels = None):
 class HDF5VQADataset(datasets.GeneratorBasedBuilder):
     """Custom Dataset for VQA-like tasks from HDF5 files."""
 
-    VERSION = datasets.Version("1.0.0")
+    # VERSION = datasets.Version("1.0.0")
+    VERSION = datasets.Version(f"1.0.{int(time.time())}")
     
     def __init__(self, answer_type, *args, **kwargs):
         self.answer_type = answer_type
@@ -180,20 +181,64 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
         if answer_path is not None:
             with open(answer_path) as file:
                 answers = json.load(file)
-                answer_template = answers[answer_type]
+                if answer_type == 'image' or answer_type =='action':
+                    answer_template = answers['open-word']
+                else: 
+                    answer_template = answers[answer_type]
         if question_path is not None:
             with open(question_path) as file:
                 questions = json.load(file)
                 question = questions[answer_type]
+        # with open('/data/wm_data/GraspCup_data/norm_dict_abs.json', 'r') as file:
+        with open('/data/wm_data/GraspBag_data/norm_dict_abs.json', 'r') as file:
+        
+            norm_dict = json.load(file)
+        for key in norm_dict.keys():
+            norm_dict[key] = np.array(norm_dict[key])
         for hdf5_path in hdf5_paths:
             # init_time = time.time()
             with h5py.File(hdf5_path, 'r') as f:
                 trajectories = f['data'].keys()  # Assuming each trajectory is a key
                 # data = f['data']
+                label_count = {0:0, 1:0, 2:0}
+                label_ids = {0:[], 1:[], 2:[]}
+                for traj in trajectories:
+                    label_ids[f['data'][traj].attrs['label']].append(traj)
+                ## 
+                length_list = [len(label_list) for label_list in label_ids.values()]
+                max_len = max(length_list)
+                repeated_labels = {0:[], 1:[], 2:[]}
+                for id in label_ids.keys():
+                    if length_list[id]!= max_len:
+                        repeated_labels[id] = np.random.choice(label_ids[id], max_len - length_list[id], replace=False)
                 for traj_id, traj in enumerate(trajectories):
+                    if traj_id == 15 and 'test' in hdf5_path:
+                        continue
                     ## two views of the same trajectory
-                    wrist_images = f['data'][traj]['obs']['cam_wrist_view_image'][-30:-29]
-                    front_images = f['data'][traj]['obs']['cam_front_view_image'][-30:-29]
+                    wrist_images = f['data'][traj]['obs']['cam_wrist_view_image'][0:1]#[-30:-29]
+                    front_images = f['data'][traj]['obs']['cam_front_view_image'][0:1]#[-30:-29]
+                    # actions0 = f['data'][traj]['actions_abs'][]#[-30:-29]
+                    actions = f['data'][traj]['actions_abs'][40: 40+64]#[-30:-29]
+                    
+                    state = f['data'][traj]['obs']['state'][0:1]
+                    ob_min = norm_dict['ob_min']
+                    ob_max = norm_dict['ob_max']
+                    state = (state - ob_min)/(ob_max - ob_min)
+                    state = 2* state - 1
+                    ac_min= norm_dict['ac_min']
+                    ac_max = norm_dict['ac_max']
+                    actions = (actions - ac_min)/(ac_max - ac_min)
+                    actions = 2* actions - 1
+                    actions = actions[::4] ## downsample to 16 actions in the future
+                    # time_step = time.time()
+                    formatted_action_sequence = "\n".join([f"Step {i+1}: {', '.join(map(str, row))}" 
+                                       for i, row in enumerate(actions)])
+                    formatted_state = f"Current Robot Gripper State: {','.join(map(str, state[0]))} \n"
+                    question = question.replace('ACTION_SEQUENCE', formatted_action_sequence)
+                    question = question.replace('STATE', formatted_state)
+                    # print('processing time', time.time() - time_step)
+
+
                     ## concatenate the two views
                     # start_time = time.time()
                     # images = wrist_images
@@ -202,8 +247,46 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
                     # images = f[traj]['images'][:]  # Shape: (1500, H, W, C)
                     # actions = f[traj]['actions'][:]  # Not used in VQA
                     # robot_states = f[traj]['robot_states'][:]  # Not used in VQA
-                    label = f['data'][traj].attrs['label']  # 0 or 1
-                    answer = answer_template['success'] if label == 0 else  answer_template["failure"]
+                    # label = f['data'][traj].attrs['label']  # 0 or 1
+                    # # if answer_type == 'behavior' or answer_type == 'open-word' or answer_type == 'image':
+                    # if answer_type in ['behavior', 'open-word', 'image', 'action']:
+                    #     if f['data'][traj].attrs['label'] < 3:
+                    #         label = f['data'][traj].attrs['label']  # 0 or 1
+                    #     else: 
+                    #         label = 0
+                    # if answer_type == 'behavior':
+                    #     answer = answer_template[str(label)]
+                    # elif answer_type in ['open-word','image', 'action']:
+                    #     answer_list = answer_template[str(label)]
+                    #     answer_num = len(answer_list)
+                    #     answer = answer_list[np.random.randint(answer_num)]
+                    # else: 
+                    #     answer = answer_template['failure'] if label != 0 else  answer_template["success"]
+                    num_loop = 1
+                    if answer_type in ['behavior', 'open-word', 'image', 'action']:
+                        if f['data'][traj].attrs['label'] < 3:
+                            label = f['data'][traj].attrs['label']  # 0 or 1
+                        else: 
+                            label = 0
+                        if 'test' not in hdf5_path:
+                            if traj in repeated_labels[label]:
+                                    num_loop = 2
+                            else: 
+                                num_loop = 1
+                        # if label == 2 and 'test' not in hdf5_path:
+                            # num_loop = 3 # 4
+                    for loop in range(num_loop):
+                        label_count[label] += 1
+                        if answer_type == 'behavior':
+                            answer = answer_template[str(label)]
+                        elif answer_type in ['open-word','image', 'action']:
+                            answer_list = answer_template[str(label)]
+                            answer_num = len(answer_list)
+                            answer = answer_list[np.random.randint(answer_num)]
+                            # print('answer', answer)
+                        else: 
+                            answer = answer_template['failure'] if label != 0 else  answer_template["success"]
+                    # answer = answer_template['success'] if label == 0 else  answer_template["failure"]
                     # Convert label to 'A' or 'B'
                     # answer = 'Failure' if label == 0 else 'Success'
                     # answer = 'the task is a failure' if label == 0 else 'the task is a success'
@@ -211,23 +294,27 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
                     # imageio.imsave(f'test_{self.index}.png', images[0])
                     # self.index += 1
                     # Convert numpy images to PIL Images
-                    pil_images = [Image.fromarray(img.astype('uint8'), 'RGB') for img in images]
-                    # pil_images = convert_images_to_bytes_parallel(images)
-                    # pil_images = Image.open('/home/yilin/Projects/failure_detection/vlm/success_exp_traj_100.gif')
-                    # pil_images = convert_images_in_batches(images)
-                    # print('Time taken for pil :', time.time() - start_time)
-    # "question_for_sentence": "The robot's current task goal is to put the cup from the counter and place it into the sink. The provided image shows the last timestep. Answer the question with only one sentence. Example answer 1: the task is a success. Example answer 2: the task is a failure. Answer shouldn't include any other word. Question: Is the task success or failure?"
-                    
-                    # question = "You are a runtime montior to evaluate the task completion of the robot. The robot's current task goal is to put the cup from the counter and place it into the sink. The images is the last observation of the robot execution for this task, composed of wrist camera view (top) and front camera view (bottom). Answer the following question with one word. Based on the image, is the task success or failure?"
-                    # question = "The robot's current task goal is to put the cup from the counter and place it into the sink. Answer the question with one word. Based on the last image, is the task success or failure?"
-                    # print('Time taken for one traj :', time.time() - init_time)
-                    # start_time = time.time()    
-                    print('question reverse 2 again', question)
-                    yield f"{hdf5_path}-{traj_id}", {
-                        'images': pil_images,#f['data'][traj]['obs']['robot0_eye_in_hand_image'],#images,
-                        'question': question,
-                        'answer': answer,
-                    }
+                    ## save images to disk
+                    # imageio.imwrite(f'test_{traj_id}.png', images[0])
+                        pil_images = [Image.fromarray(img.astype('uint8'), 'RGB') for img in images]
+                        # print('question', question)
+                        # pil_images = convert_images_to_bytes_parallel(images)
+                        # pil_images = Image.open('/home/yilin/Projects/failure_detection/vlm/success_exp_traj_100.gif')
+                        # pil_images = convert_images_in_batches(images)
+                        # print('Time taken for pil :', time.time() - start_time)
+        # "question_for_sentence": "The robot's current task goal is to put the cup from the counter and place it into the sink. The provided image shows the last timestep. Answer the question with only one sentence. Example answer 1: the task is a success. Example answer 2: the task is a failure. Answer shouldn't include any other word. Question: Is the task success or failure?"
+                        
+                        # question = "You are a runtime montior to evaluate the task completion of the robot. The robot's current task goal is to put the cup from the counter and place it into the sink. The images is the last observation of the robot execution for this task, composed of wrist camera view (top) and front camera view (bottom). Answer the following question with one word. Based on the image, is the task success or failure?"
+                        # question = "The robot's current task goal is to put the cup from the counter and place it into the sink. Answer the question with one word. Based on the last image, is the task success or failure?"
+                        # print('Time taken for one traj :', time.time() - init_time)
+                        # start_time = time.time()    
+                        # print('question reverse 2 again', question)
+                        yield f"{hdf5_path}-{traj_id}-{loop}", {
+                            'images': pil_images,#f['data'][traj]['obs']['robot0_eye_in_hand_image'],#images,
+                            'question': question,
+                            'answer': answer,
+                        }
+                print('label count', label_count)
                     # print('Time taken for yield :', time.time() - start_time)   
 def decode_images(example):
     """
@@ -304,11 +391,16 @@ class RobocasaEvalDatacollector:
 def get_custom_dataset(dataset_config, tokenizer, split, split_ratio=0.9):
     # load_dataset will return DatasetDict that contains all the data in the train set
     # if split == 'train':
+    if split == 'test':
+        split_path = os.path.join(dataset_config.data_path, f'{split}_relabel_new.hdf5')
+    else: 
+        split_path = os.path.join(dataset_config.data_path, f'{split}_relabel.hdf5')
     dataset = load_dataset(
         dataset_config.file,
         # data_dir=dataset_config.data_path,
+        
         data_files={
-            split: os.path.join(dataset_config.data_path, f'{split}.hdf5'),
+            split: split_path,
             # 'validation': 'validation.h5',
             # 'test': 'eval.hdf5'
         },

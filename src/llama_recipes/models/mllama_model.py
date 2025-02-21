@@ -449,6 +449,15 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         # images = torch.tensor(images)
         
         B, T, H, W, C = images.shape
+        if T > self.num_history_images + self.imagined_steps:
+            ## the original shape is B,T,H,W,C
+            ## NOW it should be B*6, T//6, H, W, C
+            images = images.reshape(-1, T//6, H, W, C)
+            states = states.reshape(-1, T//6, states.shape[-1])
+            actions = actions.reshape(-1, T//6, actions.shape[-1])
+            is_first = is_first.reshape(-1, T//6, 1)
+            is_terminal = is_terminal.reshape(-1, T//6, 1)
+            actual_lengths = actual_lengths.reshape(B*6)
         # is_first = torch.tensor(is_first)
         # is_terminal = torch.tensor(is_terminal)
         # for i in range(length):
@@ -468,6 +477,13 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         # for key in actions:
             # dict[key] = actions[key]
         batch_embeds = self.wm_model._wm.get_latent(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
+        # batch_embeds = self.wm_model._wm.get_latent_gt(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
+        # breakpoint()
+        ## reshape the batch_embeds to the original shape
+        B, T_hat, Z = batch_embeds.shape
+        if T > self.num_history_images + self.imagined_steps:
+            batch_embeds = batch_embeds.reshape(B//6, T_hat* 6, -1)
+        # breakpoint()
         return batch_embeds
     
     def init_dataset_config(self, config):
@@ -930,7 +946,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
 
         images_list = [[to_numpy_array(image) for image in images] for images in images_list]
         num_tiles = [[1 for _ in images] for images in images_list]
-
+        
         encoded_inputs = BatchFeature(
             data={
                 "pixel_values": images_list,#batch_embeds,
@@ -1293,14 +1309,14 @@ class MllamaWMProcessor(ProcessorMixin):
                 raise ValueError(
                     "If a batch of text is provided, there should be either no images or at least one image per sample"
                 )
-            if n_images_in_images[0] != self.num_history_images + self.imagined_steps + self.start_index and n_images_in_images[0] != self.num_history_images + self.imagined_steps and sum(n_images_in_images) != sum(n_images_in_text) and n_images_in_images[0] != self.num_history_images and n_images_in_images[0] != self.start_index + self.num_history_images:
+            if n_images_in_images[0] != self.num_history_images + self.imagined_steps + self.start_index and n_images_in_images[0] != self.num_history_images + self.imagined_steps and n_images_in_images[0] % (self.num_history_images+self.imagined_steps) != 0 and sum(n_images_in_images) != sum(n_images_in_text) and n_images_in_images[0] != self.num_history_images and n_images_in_images[0] != self.start_index + self.num_history_images:
                 if images is None:
                     raise ValueError("No image were provided, but there are image tokens in the prompt")
                 else:
                     raise ValueError(
                         f"The number of image token (either {n_images_in_text[0]} or {self.num_history_images} or {self.num_history_images+self.imagined_steps} or {self.num_history_images + self.imagined_steps + self.start_index} or {self.start_index + self.num_history_images}) should be the same as in the number of provided images ({n_images_in_images[0]})"
                     )
-            if n_images_in_text[0] != self.num_images:
+            if n_images_in_text[0] != self.num_images and n_images_in_text[0] % self.num_images != 0:
                 raise ValueError(
                     f"The number of image token ({n_images_in_text[0]}) in text should be the same as the number of image latent to generate({self.num_images})"
                 )

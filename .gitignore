@@ -11,3 +11,5 @@ artifacts/
 mllama/*
 *.mp4
 *.csv
+*.pkl
+*.jpg

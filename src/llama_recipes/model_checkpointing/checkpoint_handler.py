@@ -270,7 +270,7 @@ def load_sharded_model_single_gpu(model,model_path):
 def save_peft_checkpoint(model, model_path):
     """save_pretrained peft model"""
 
-    options = StateDictOptions(full_state_dict=True, cpu_offload=True)
+    options = StateDictOptions(full_state_dict=True, cpu_offload=False)
     
     if isinstance(model, FSDP):
         state_dict = get_model_state_dict(model, options=options)

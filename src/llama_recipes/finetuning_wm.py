@@ -12,12 +12,14 @@ import numpy as np
 import torch
 import torch.optim as optim
 from accelerate.utils import is_xpu_available
-
+from llama_recipes.utils.train_utils import eval
 from llama_recipes.configs import (
     fsdp_config as FSDP_CONFIG,
     quantization_config as QUANTIZATION_CONFIG,
     train_config as TRAIN_CONFIG,
 )
+from llama_recipes.model_checkpointing import save_peft_checkpoint, save_model_checkpoint
+
 from llama_recipes.data.concatenator import ConcatDataset
 from llama_recipes.policies import AnyPrecisionAdamW, apply_fsdp_checkpointing
 from llama_recipes.models.mllama_model import MllamaForConditionalGenerationWM, MllamaWMProcessor, MllamaWMImageProcessor, MllamaConfig
@@ -69,114 +71,26 @@ from transformers.models.mllama.modeling_mllama import (
     MllamaSelfAttentionDecoderLayer,
     MllamaVisionEncoderLayer,
 )
+import json
 
-def process_config():
+# def process_config():
+#     yaml.YAML(typ="safe", pure=True)
+#     configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
+#     # final_config = Config(configs['defaults'])
+#     return configs
+def process_config(task_name = 'GraspCup'):
     yaml.YAML(typ="safe", pure=True)
-    configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
+    if 'Cup' in task_name:
+        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
+    elif 'Bag' in task_name:
+        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_bag_config.yaml').read_text())
+    elif 'Fork' in task_name:
+        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_fork_config.yaml').read_text())
+    # configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
     # final_config = Config(configs['defaults'])
     return configs
 
-def generate_text_from_image(
-    model, processor, batch, device_id, temperature: float, top_p: float
-):
-    """
-    Generate text from an image using the model and processor.
-    """
-    inputs = batch.to(device_id)
-    temperature = 0.0
-    # top_p = 0.9
-    # start_time = time.time()
-    outputs = model.generate(
-        **inputs, 
-        # temperature = temperature, 
-        # top_p = top_p,
-        max_new_tokens=15 #512
-    )
-    # print("the inference time is", time.time() - start_time)
-    #  Clean up the output to remove system tokens
-    ## check where  <|start_header_id|>assistant<|end_header_id|> first occur in the string output
-    labels = batch['labels']
-    ground_truth_labels = []
-    for label in labels:
-        ground_truth_labels.append(label.lower())
-    start_header_id = "<|start_header_id|>assistant<|end_header_id|>"
-    end_header_id = "<|eot_id|>"
-    ## check if the start_header_id is in the output
-    
-    ## save prediction as a list
-    predictions = []
-    for output in outputs:
-        raw_output = processor.decode(output)
 
-        if start_header_id in raw_output:
-            start_index = raw_output.find(start_header_id)
-            assistant_output = raw_output[start_index + len(start_header_id):].strip()
-            end_index = assistant_output.find(end_header_id)
-            cleaned_output = assistant_output[:end_index].strip().lower()
-            cleaned_output = cleaned_output.replace(".", "")
-            if "fail" in cleaned_output:
-                cleaned_output = "failure"
-            elif "success" in cleaned_output:
-                cleaned_output = "success"
-            elif "normal" in cleaned_output:
-                cleaned_output = "normal"
-            else:
-                cleaned_output = "none"
-        predictions.append(cleaned_output)
-    return ground_truth_labels, predictions
-
-def confusion_matrix(y_true, y_pred, num_classes):
-    conf_matrix = torch.zeros(num_classes, num_classes, dtype=torch.int64)
-    for t, p in zip(y_true.view(-1), y_pred.view(-1)):
-        conf_matrix[t.long(), p.long()] += 1
-    conf_matrix_norm = conf_matrix / conf_matrix.sum(axis=1, keepdims=True)
-    conf_matrix_no_nan = torch.where(torch.isnan(conf_matrix_norm), torch.zeros_like(conf_matrix_norm), conf_matrix_norm)
-    return torch.diag(conf_matrix_no_nan), conf_matrix_no_nan
-    
-def eval(model, device_id, val_dl_kwargs,processor, dataset_config,  train_config,split):
-   
-    dataset = get_preprocessed_dataset(processor, dataset_config, split=split)
-    val_dl_kwargs = get_dataloader_kwargs(
-        train_config, dataset, processor, split
-    )
-    print( 'length of dataset', len(dataset))
-    custom_data_collator = get_custom_eval_data_collator(processor, dataset_config)
-    if custom_data_collator:
-        print("custom_data_collator is used")
-        val_dl_kwargs["collate_fn"] = custom_data_collator
-        
-    eval_dataloader = torch.utils.data.DataLoader(
-            dataset,
-            num_workers=train_config.num_workers_dataloader,
-            pin_memory=True,
-            **val_dl_kwargs,
-        )
-    labels = []
-    predictions = []
-    for batch in eval_dataloader:
-        label, prediction = generate_text_from_image(model, processor, batch, device_id, temperature=0.0, top_p=0.9)
-        labels.extend(label)
-        predictions.extend(prediction)
-    ## compute the matrix, precision, recall, fpr, npr
-    ## the labels are success or failure, the predictions are success or failure
-    # print('labels', labels) 
-    # print('predictions', predictions)
-    labels = torch.tensor([1 if 'success' in label or 'normal' in label else 0 for label in labels])
-    predictions = torch.tensor([1 if 'success' in prediction or 'normal' in prediction else 0 for prediction in predictions])
-    print('labels', labels)
-    print('predictions', predictions)
-    class_acc, matrix = confusion_matrix(labels, predictions, 2)
-    ## convert tensor to numpy array of class_acc, matrix
-    class_acc = class_acc.cpu().numpy()
-    matrix = matrix.cpu().numpy()
-    results = {"TN": class_acc[0], 'TP': class_acc[1], 
-                'FN':matrix[1,0], 'FP':matrix[0,1]}
-    overall_acc = (labels == predictions).sum() / labels.size(0)
-    ## dump the results in json
-  
-    print("results", results)
-    print('overall_acc', overall_acc)   
-    return results, overall_acc
 
 def fsdp_auto_wrap_policy_with_wm(model, transformer_layer_names, exclude_module_names=[]):
     import functools
@@ -310,11 +224,21 @@ def main(**kwargs):
     # Load the pre-trained model and setup its configuration
     use_cache = False if train_config.enable_fsdp else None
     config = AutoConfig.from_pretrained(train_config.model_name)
+    dataset_config = generate_dataset_config(train_config, kwargs)
     if config.model_type == "mllama":
         if train_config.use_wm:
             is_vision = True
             config = MllamaConfig.from_pretrained(train_config.model_name)
-            wm_configs = process_config()
+            if 'bag' in dataset_config.data_path:
+                task_name = 'GraspBag'
+            elif 'cup' in dataset_config.data_path:
+                task_name = 'GraspCup'
+            elif 'fork' in dataset_config.data_path:
+                task_name = 'GraspFork'
+            else: 
+                raise ValueError(f"task name {task_name} is not supported")
+            wm_configs = process_config(task_name)
+            # wm_configs = process_config()
             # edit_config = MllamaWMConfig(config, wm_configs)
             config.wm_config = wm_configs
             # config.vision_config['vision_output_dim'] = 512
@@ -473,6 +397,7 @@ def main(**kwargs):
                 model,
                 [
                     MllamaSelfAttentionDecoderLayer,
+                    # MllamaCrossAttentionDecoderLayer,
                     MllamaSelfAttentionDecoderLayer,
                     MllamaVisionEncoderLayer,
                 ],
@@ -621,7 +546,6 @@ def main(**kwargs):
             model.to("xpu:0")
         elif torch.cuda.is_available():
             model.to("cuda")
-    dataset_config = generate_dataset_config(train_config, kwargs)
     print('dataset config', dataset_config.num_history_images)
     model.init_dataset_config(dataset_config)
     processor.init_dataset_config(dataset_config)
@@ -694,6 +618,7 @@ def main(**kwargs):
             pin_memory=True,
             **val_dl_kwargs,
         )
+       
         if len(eval_dataloader) == 0:
             raise ValueError(
                 f"The eval set size is too small for dataloader to load even one batch. Please increase the size of eval set. ({len(eval_dataloader)=})"
@@ -731,25 +656,45 @@ def main(**kwargs):
         local_rank if train_config.enable_fsdp else None,
         rank if train_config.enable_fsdp else None,
         wandb_run,
+        processor = processor,
+        dataset_config = dataset_config,
+        val_dl_kwargs=val_dl_kwargs,
+        dataset = dataset_val
     )
     if not train_config.enable_fsdp or rank == 0:
         [print(f"Key: {k}, Value: {v}") for k, v in results.items()]
         if train_config.use_wandb:
             for k, v in results.items():
                 wandb_run.summary[k] = v
-    
-    ## add evaluation here to directly evaluate the results of the model
-  
-    results, overall_acc = eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='train')
-    eval_results, eval_overall_acc = eval(model, device_id, val_dl_kwargs, processor, dataset_config, train_config, split ='test')
+    if train_config.enable_fsdp:
+        import torch.distributed as dist
+        dist.barrier()
+    if train_config.use_peft:
+        if train_config.enable_fsdp:
+            if rank==0:
+                print(f"we are about to save the PEFT modules")
+        else:
+            print(f"we are about to save the PEFT modules")
+        save_peft_checkpoint(model, train_config.output_dir + '/last_peft/')
+        if train_config.enable_fsdp:
+            if rank==0:
+                print(f"PEFT modules are saved in {train_config.output_dir} directory")
+        else:
+            print(f"PEFT modules are saved in {train_config.output_dir} directory")
+
+
+## add evaluation here to directly evaluate the results of the model
+
+    results, overall_acc = eval(model, train_dataloader, device_id, processor, dataset_config, split ='train')
+    eval_results, eval_overall_acc = eval(model, eval_dataloader, device_id,processor, dataset_config, split ='test')
     file_name = f'no_hist_results_test_update_test.csv'
     # dump the header into the csv if start_index =0, header is group, start_index, type, TN, TP, FN, FP, overall_acc where group is train/test, type is no_hist
-    if dataset_config.start_index == 0:
-        with open(file_name, 'w') as f:
-            f.write('group,start_index,type,history_length,sample_size,TN,TP,FN,FP,overall_acc\n')
-    with open(file_name, 'a') as f:
-        f.write(f'train,{dataset_config.start_index},hist,{dataset_config.start_index},16,{results["TN"]},{results["TP"]},{results["FN"]},{results["FP"]},{overall_acc}\n')
-        f.write(f'test,{dataset_config.start_index},hist,{dataset_config.start_index},16,{eval_results["TN"]},{eval_results["TP"]},{eval_results["FN"]},{eval_results["FP"]},{eval_overall_acc}\n')
+    # if dataset_config.start_index == 0:
+    #     with open(file_name, 'w') as f:
+    #         f.write('group,start_index,type,history_length,sample_size,TN,TP,FN,FP,overall_acc\n')
+    # with open(file_name, 'a') as f:
+    #     f.write(f'train,{dataset_config.start_index},hist,{dataset_config.start_index},16,{results["TN"]},{results["TP"]},{results["FN"]},{results["FP"]},{overall_acc}\n')
+    #     f.write(f'test,{dataset_config.start_index},hist,{dataset_config.start_index},16,{eval_results["TN"]},{eval_results["TP"]},{eval_results["FN"]},{eval_results["FP"]},{eval_overall_acc}\n')
 
 
 if __name__ == "__main__":
