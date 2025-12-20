@@ -1,182 +1,191 @@
-# Llama Recipes: Examples to get started using the Llama models from Meta
-<!-- markdown-link-check-disable -->
-The 'llama-recipes' repository is a companion to the [Meta Llama](https://github.com/meta-llama/llama-models) models. We support the latest version, [Llama 3.2 Vision](https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/MODEL_CARD_VISION.md) and [Llama 3.2 Text](https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/MODEL_CARD.md), in this repository. This repository contains example scripts and notebooks to get started with the models in a variety of use-cases, including fine-tuning for domain adaptation and building LLM-based applications with Llama and other tools in the LLM ecosystem. The examples here use Llama locally, in the cloud, and on-prem.
+# 🦙 Forewarn VLM (Llama VLM) Code
 
-> [!TIP]
-> Get started with Llama 3.2 with these new recipes:
-> * [Finetune Llama 3.2 Vision](https://github.com/meta-llama/llama-recipes/blob/main/recipes/quickstart/finetuning/finetune_vision_model.md)
-> * [Multimodal Inference with Llama 3.2 Vision](https://github.com/meta-llama/llama-recipes/blob/main/recipes/quickstart/inference/local_inference/README.md#multimodal-inference)
-> * [Inference on Llama Guard 1B + Multimodal inference on Llama Guard 11B-Vision](https://github.com/meta-llama/llama-recipes/blob/main/recipes/responsible_ai/llama_guard/llama_guard_text_and_vision_inference.ipynb)
+This folder (`vlm/`) contains the code for our **Llama Vision-Language Model (VLM)** setup used in Forewarn.
+We **remove the original vision encoder** and instead **project world-model (WM) latents into the language space** for finetuning and inference.
 
+---
 
-<!-- markdown-link-check-enable -->
-> [!NOTE]
-> Llama 3.2 follows the same prompt template as Llama 3.1, with a new special token `<|image|>` representing the input image for the multimodal models.
-> 
-> More details on the prompt templates for image reasoning, tool-calling and code interpreter can be found [on the documentation website](https://llama.meta.com/docs/model-cards-and-prompt-formats/llama3_2).
+## 📁 Code Structure
 
+The main code lives in `llama-recipes/`:
 
+- 🧩 **Llama Recipes**: [`llama-recipes/`](./llama-recipes/)  
+  Scripts and utilities related to Llama VLM training/inference.
 
-## Table of Contents
+- 📦 **Datasets**: [`recipes/quickstart/finetuning/datasets/`](./llama-recipes/recipes/quickstart/finetuning/datasets)  
+  Place the datasets for **cup / bag / fork** tasks here, along with the dataset-loading code.
 
-- [Llama Recipes: Examples to get started using the Llama models from Meta](#llama-recipes-examples-to-get-started-using-the-llama-models-from-meta)
-  - [Table of Contents](#table-of-contents)
-  - [Getting Started](#getting-started)
-    - [Prerequisites](#prerequisites)
-      - [PyTorch Nightlies](#pytorch-nightlies)
-    - [Installing](#installing)
-      - [Install with pip](#install-with-pip)
-      - [Install with optional dependencies](#install-with-optional-dependencies)
-      - [Install from source](#install-from-source)
-    - [Getting the Llama models](#getting-the-llama-models)
-      - [Model conversion to Hugging Face](#model-conversion-to-hugging-face)
-  - [Repository Organization](#repository-organization)
-    - [`recipes/`](#recipes)
-    - [`src/`](#src)
-  - [Supported Features](#supported-features)
-  - [Contributing](#contributing)
-  - [License](#license)
+- 🧠 **Model**: [`mllama_model.py`](./llama-recipes/src/llama_recipes/models/mllama_model.py)  
+  Modified Llama model that:
+  - removes the original vision encoder
+  - projects WM latents into the LLM language embedding space
 
-## Getting Started
+- 🔥 **Training**: [`finetuning_wm.py`](./llama-recipes/src/llama_recipes/finetuning_wm.py)  
+  Script to run finetuning.
 
-These instructions will get you a copy of the project up and running on your local machine for development and testing purposes. See deployment for notes on how to deploy the project on a live system.
+- 🔎 **Inference**: [`llama_wm_infer.py`](./llama-recipes/recipes/quickstart/inference/local_inference/llama_wm_infer.py)  
+  Script to run inference for:
+  - behavior description generation (Stage 1)
+  - behavior selection (Stage 2)
 
-### Prerequisites
+---
 
-#### PyTorch Nightlies
-If you want to use PyTorch nightlies instead of the stable release, go to [this guide](https://pytorch.org/get-started/locally/) to retrieve the right `--extra-index-url URL` parameter for the `pip install` commands on your platform.
+## ⬇️ Dataset Download
 
-### Installing
-Llama-recipes provides a pip distribution for easy install and usage in other projects. Alternatively, it can be installed from source.
+Download the dataset from Hugging Face and put it under:
 
-> [!NOTE]
-> Ensure you use the correct CUDA version (from `nvidia-smi`) when installing the PyTorch wheels. Here we are using 11.8 as `cu118`.
-> H100 GPUs work better with CUDA >12.0
-
-#### Install with pip
-```
-pip install llama-recipes
-```
-
-#### Install with optional dependencies
-Llama-recipes offers the installation of optional packages. There are three optional dependency groups.
-To run the unit tests we can install the required dependencies with:
-```
-pip install llama-recipes[tests]
-```
-For the vLLM example we need additional requirements that can be installed with:
-```
-pip install llama-recipes[vllm]
-```
-To use the sensitive topics safety checker install with:
-```
-pip install llama-recipes[auditnlg]
-```
-Some recipes require the presence of langchain. To install the packages follow the recipe description or install with:
-```
-pip install llama-recipes[langchain]
-```
-Optional dependencies can also be combined with [option1,option2].
-
-#### Install from source
-To install from source e.g. for development use these commands. We're using hatchling as our build backend which requires an up-to-date pip as well as setuptools package.
-```
-git clone git@github.com:meta-llama/llama-recipes.git
-cd llama-recipes
-pip install -U pip setuptools
-pip install -e .
-```
-For development and contributing to llama-recipes please install all optional dependencies:
-```
-git clone git@github.com:meta-llama/llama-recipes.git
-cd llama-recipes
-pip install -U pip setuptools
-pip install -e .[tests,auditnlg,vllm]
-```
-
-
-### Getting the Llama models
-You can find Llama models on Hugging Face hub [here](https://huggingface.co/meta-llama), **where models with `hf` in the name are already converted to Hugging Face checkpoints so no further conversion is needed**. The conversion step below is only for original model weights from Meta that are hosted on Hugging Face model hub as well.
-
-#### Model conversion to Hugging Face
-If you have the model checkpoints downloaded from the Meta website, you can convert it to the Hugging Face format with:
+`./llama-recipes/recipes/quickstart/finetuning/datasets/`
 
 ```bash
-## Install Hugging Face Transformers from source
-pip freeze | grep transformers ## verify it is version 4.45.0 or higher
-
-git clone git@github.com:huggingface/transformers.git
-cd transformers
-pip install protobuf
-python src/transformers/models/llama/convert_llama_weights_to_hf.py \
-   --input_dir /path/to/downloaded/llama/weights --model_size 3B --output_dir /output/path
+huggingface-cli download yilin-wu/Forewarn_VLM_data   --local-dir ./llama-recipes/recipes/quickstart/finetuning/datasets
 ```
 
+---
 
+## ⬇️ Model Download
 
-## Repository Organization
-Most of the code dealing with Llama usage is organized across 2 main folders: `recipes/` and `src/`.
+### 1) Download the modified base model (required)
 
-### `recipes/`
+Download the modified **Llama-3.2-11B-Vision-Instruct** base model from:
 
-Contains examples organized in folders by topic:
-| Subfolder | Description |
-|---|---|
-[quickstart](./recipes/quickstart) | The "Hello World" of using Llama, start here if you are new to using Llama.
-[use_cases](./recipes/use_cases)|Scripts showing common applications of Meta Llama3
-[3p_integrations](./recipes/3p_integrations)|Partner owned folder showing common applications of Meta Llama3
-[responsible_ai](./recipes/responsible_ai)|Scripts to use PurpleLlama for safeguarding model outputs
-[experimental](./recipes/experimental)|Meta Llama implementations of experimental LLM techniques
+- https://huggingface.co/yilin-wu/Forewarn_VLMs/tree/main/Llama-3.2-11B-Vision-Instruct
 
-### `src/`
+This base model is modified to:
+- remove the original vision encoder
+- add a randomly-initialized projection layer
 
-Contains modules which support the example recipes:
-| Subfolder | Description |
-|---|---|
-| [configs](src/llama_recipes/configs/) | Contains the configuration files for PEFT methods, FSDP, Datasets, Weights & Biases experiment tracking. |
-| [datasets](src/llama_recipes/datasets/) | Contains individual scripts for each dataset to download and process. Note |
-| [inference](src/llama_recipes/inference/) | Includes modules for inference for the fine-tuned models. |
-| [model_checkpointing](src/llama_recipes/model_checkpointing/) | Contains FSDP checkpoint handlers. |
-| [policies](src/llama_recipes/policies/) | Contains FSDP scripts to provide different policies, such as mixed precision, transformer wrapping policy and activation checkpointing along with any precision optimizer (used for running FSDP with pure bf16 mode). |
-| [utils](src/llama_recipes/utils/) | Utility files for:<br/> - `train_utils.py` provides training/eval loop and more train utils.<br/> - `dataset_utils.py` to get preprocessed datasets.<br/> - `config_utils.py` to override the configs received from CLI.<br/> - `fsdp_utils.py` provides FSDP  wrapping policy for PEFT methods.<br/> - `memory_utils.py` context manager to track different memory stats in train loop. |
+Put it under: `llama-recipes/mllama/`
 
+```bash
+mkdir -p llama-recipes/mllama
+huggingface-cli download yilin-wu/Forewarn_VLMs   --local-dir ./llama-recipes/mllama   --include "Llama-3.2-11B-Vision-Instruct/**"
+```
 
-## Supported Features
-The recipes and modules in this repository support the following features:
+### 2) Download finetuned PEFT checkpoints (optional)
 
-| Feature                                        |   |
-| ---------------------------------------------- | - |
-| HF support for inference                       | ✅ |
-| HF support for finetuning                      | ✅ |
-| PEFT                                           | ✅ |
-| Deferred initialization ( meta init)           | ✅ |
-| Low CPU mode for multi GPU                     | ✅ |
-| Mixed precision                                | ✅ |
-| Single node quantization                       | ✅ |
-| Flash attention                                | ✅ |
-| Activation checkpointing FSDP                  | ✅ |
-| Hybrid Sharded Data Parallel (HSDP)            | ✅ |
-| Dataset packing & padding                      | ✅ |
-| BF16 Optimizer (Pure BF16)                     | ✅ |
-| Profiling & MFU tracking                       | ✅ |
-| Gradient accumulation                          | ✅ |
-| CPU offloading                                 | ✅ |
-| FSDP checkpoint conversion to HF for inference | ✅ |
-| W&B experiment tracker                         | ✅ |
+If you want to try our finetuned PEFT models (cup/bag/fork), download the `*ckpt` folders and store them anywhere.
+Example:
 
+```bash
+mkdir -p /data/finetuned_models
+huggingface-cli download yilin-wu/Forewarn_VLMs   --local-dir /data/finetuned_models   --include "*ckpt/**"
+```
 
-## Contributing
+✅ When running inference, pass your local path via:  
+`--peft_model_name <peft_model_path>`
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on our code of conduct, and the process for submitting pull requests to us.
+---
 
-## License
-<!-- markdown-link-check-disable -->
+## 🏋️ Training
 
-See the License file for Meta Llama 3.2 [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE) and Acceptable Use Policy [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/USE_POLICY.md)
+After downloading the dataset and base model:
 
-See the License file for Meta Llama 3.1 [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/LICENSE) and Acceptable Use Policy [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3_1/USE_POLICY.md)
+```bash
+cd llama-recipes
+```
 
-See the License file for Meta Llama 3 [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3/LICENSE) and Acceptable Use Policy [here](https://github.com/meta-llama/llama-models/blob/main/models/llama3/USE_POLICY.md)
+Run one of the scripts below:
 
-See the License file for Meta Llama 2 [here](https://github.com/meta-llama/llama-models/blob/main/models/llama2/LICENSE) and Acceptable Use Policy [here](https://github.com/meta-llama/llama-models/blob/main/models/llama2/USE_POLICY.md)
-<!-- markdown-link-check-enable -->
+- ☕ Cup task
+```bash
+bash run_exp_cup.sh
+```
+
+- 👜 Bag task
+```bash
+bash run_exp_bag.sh
+```
+
+- 🍴 Fork task
+```bash
+bash run_exp_fork_all.sh
+```
+
+> Update paths inside these `.sh` files to match your local environment (dataset/model/checkpoint dirs).
+
+---
+
+## 🚀 Inference
+
+We use the same entrypoint:  
+`recipes/quickstart/inference/local_inference/llama_wm_infer.py`
+
+There are **two modes**:
+
+1) ✍️ **Stage 1**: Generate behavior descriptions (`answer_type="open-word"`)  
+2) ✅ **Stage 2**: Select behavior descriptions (`answer_type="text"`) with a scenario key
+
+---
+
+### ✍️ Stage 1: Generate behavior descriptions (open-word)
+
+**Template command:**
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python recipes/quickstart/inference/local_inference/llama_wm_infer.py   --dataset "custom_dataset"   --custom_dataset.file <file_path>   --custom_dataset.data_path <data_path>   --custom_dataset.answer_type "open-word"   --custom_dataset.num_images 16   --custom_dataset.sample_size 16   --custom_dataset.num_history_images 1   --custom_dataset.imagined_steps 63   --custom_dataset.latent_mode "all"   --model_name "mllama/Llama-3.2-11B-Vision-Instruct/custom"   --batch_size_training 10   --custom_dataset.test_split "test"   --custom_dataset.start_index <start_idx>   --peft_model_name <peft_model_path>   --use_sentence True   --print-labels-predictions True
+```
+
+**Fork (stage 1):**
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realfork_dataset_latent.py" 
+--custom_dataset.data_path "realfork_data" 
+--custom_dataset.start_index 60 
+--peft_model_name /data/finetuned_models/Forewarn_VLMs/fork_ckpt
+```
+
+**Bag (stage 1):**
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realbag_dataset_latent.py" 
+--custom_dataset.data_path "realbag_data" 
+--custom_dataset.start_index 0 
+--peft_model_name /data/finetuned_models/Forewarn_VLMs/bag_ckpt
+```
+
+**Cup (stage 1):**
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realcup_dataset_latent.py" 
+--custom_dataset.data_path "realcup_data" --custom_dataset.start_index 35 
+--peft_model_name /data/finetuned_models/Forewarn_VLMs/cup_ckpt
+```
+
+---
+
+### ✅ Stage 2: Select behavior descriptions (text answer)
+
+In this mode, you set a scenario via `--custom_dataset.question_key`.
+
+**Template command:**
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python recipes/quickstart/inference/local_inference/llama_wm_infer.py   --temperature 0.01   --top_p 0.9   --dataset "custom_dataset"   --custom_dataset.file <file_path>   --custom_dataset.data_path <data_path>   --custom_dataset.answer_type "text"   --custom_dataset.num_images 16   --custom_dataset.sample_size 16   --custom_dataset.num_history_images 1   --custom_dataset.imagined_steps 63   --custom_dataset.latent_mode "all"   --model_name "mllama/Llama-3.2-11B-Vision-Instruct/custom"   --batch_size_training 10   --custom_dataset.test_split "test"   --custom_dataset.start_index 0   --peft_model_name <peft_model_path>   --use_sentence True   --custom_dataset.question_key <key>   --print-labels-predictions True
+```
+
+**Cup (stage 2):** scenarios = `handle` / `interior`
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realcup_dataset_text.py" 
+--custom_dataset.data_path "realcup_data" --custom_dataset.question_key "handle" 
+--peft_model_name /data/finetuned_models/Forewarn_VLMs/cup_ckpt
+```
+
+**Bag (stage 2):** scenarios = `edge` / `middle`
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realbag_dataset_text.py"
+--custom_dataset.data_path "realbag_data" --custom_dataset.question_key "middle" 
+--peft_model_name /data/finetuned_models/Forewarn_VLMs/bag_ckpt
+```
+
+**Fork (stage 2):** scenarios = `grasp-handle` / `grasp-tines` / `place-bowl`
+```bash
+--custom_dataset.file "recipes/quickstart/finetuning/datasets/realfork_dataset_text.py"
+--custom_dataset.data_path "realfork_data"
+--custom_dataset.question_key "grasp-handle" --peft_model_name /data/finetuned_models/Forewarn_VLMs/fork_ckpt
+```
+
+---
+
+## 🧯 Common Gotchas
+
+- Confirm `--peft_model_name` points to the correct `*_ckpt` directory on your machine.
+- If you relocate datasets/models, update paths in both:
+  - `run_exp_*.sh`
+  - inference commands above
