@@ -42,277 +42,6 @@ import PIL
 from types import ModuleType
 import sys
 import importlib
-# def direct_transformers_import(path: str, file="__init__.py") -> ModuleType:
-#     """Imports transformers directly
-
-#     Args:
-#         path (`str`): The path to the source file
-#         file (`str`, *optional*): The file to join with the path. Defaults to "__init__.py".
-
-#     Returns:
-#         `ModuleType`: The resulting imported module
-#     """
-#     name = "llama_recipes"
-#     location = os.path.join(path, 'mllama_model.py')
-#     spec = importlib.util.spec_from_file_location(name, location, submodule_search_locations=[path])
-#     module = importlib.util.module_from_spec(spec)
-#     # spec.loader.exec_module(module)
-#     # module = sys.modules[name]
-#     return module
-# MLLAMA_VISION_INPUTS_DOCSTRING = r"""
-#     Args:
-#         pixel_values (`torch.FloatTensor` of shape `(batch_size, max_num_images, max_num_tiles, channels, image_size, image_size)):
-#             The tensors corresponding to the input images. Pixel values can be obtained using
-#             [`AutoImageProcessor`]. See [`MllamaImageProcessor.__call__`] for details ([]`MllamaProcessor`] uses
-#             [`MllamaImageProcessor`] for processing images).
-#         aspect_ratio_mask (`torch.Tensor` of shape `(batch_size, max_num_images, max_num_tiles)`, *optional*):
-#             Mask to avoid performing attention on padding tiles. Mask values selected in `[0, 1]`:
-
-#             - 1 for tiles that are **not masked**,
-#             - 0 for tiles that are **masked**.
-#         aspect_ratio_ids (`torch.Tensor` of shape `(batch_size, max_num_images)`, *optional*):
-#             Aspect ratio ids used to select the appropriate precomputed tile embeddings based on the aspect ratio of each input image.
-#             These ids correspond to indices in the model's list of supported aspect ratios, offset by 1.
-
-#             For example, if the model supports aspect ratios [[1, 1], [1, 2], [2, 1]]:
-#             - An image with aspect ratio [1, 1] would have ID 1
-#             - An image with aspect ratio [1, 2] would have ID 2
-#             - An image with aspect ratio [2, 1] would have ID 3
-
-#             The id 0 is reserved for padding (i.e., no image).
-
-#             If an image has aspect ratio [1, 2], that means it was split into 2 tiles horizontally, and its `aspect_ratio_id` would be 2.
-#         output_attentions (`bool`, *optional*):
-#             Whether or not to return the attentions tensors of all attention layers. See `attentions` under returned
-#             tensors for more detail.
-#         output_hidden_states (`bool`, *optional*):
-#             Whether or not to return the hidden states of all layers. See `hidden_states` under returned tensors for
-#             more detail.
-#         return_dict (`bool`, *optional*):
-#             Whether or not to return a [`~utils.ModelOutput`] instead of a plain tuple.
-# """
-
-
-# class MllamaVisionModel(MllamaPreTrainedModel):
-#     config_class = MllamaVisionConfig
-#     base_model_prefix = "vision_model"
-
-#     def __init__(self, config: MllamaVisionConfig):
-#         super().__init__(config)
-#         self.image_size = config.image_size
-#         self.patch_size = config.patch_size
-#         self.max_num_tiles = config.max_num_tiles
-#         self.hidden_size = config.hidden_size
-#         self.num_channels = config.num_channels
-#         self.intermediate_layers_indices = config.intermediate_layers_indices
-
-#         self.num_patches = (self.image_size // self.patch_size) ** 2 + 1
-#         self.scale = config.hidden_size**-0.5
-
-#         self.patch_embedding = nn.Conv2d(
-#             in_channels=config.num_channels,
-#             out_channels=self.hidden_size,
-#             kernel_size=self.patch_size,
-#             stride=self.patch_size,
-#             padding="valid",
-#             bias=False,
-#         )
-#         self.model = Dreamer(
-#         # train_envs[0].observation_space,
-#         # train_envs[0].action_space,
-#         observation_space,
-#         action_space,
-#         config,
-#         logger,
-#         None,#success_val_dataset,
-#         expert_dataset= None #failure_val_dataset if config.hybrid_training else None,
-#     ).to(config.device)
-#     agent.requires_grad_(requires_grad=False)
-
-#         # self.class_embedding = nn.Parameter(self.scale * torch.randn(self.hidden_size))
-#         # self.gated_positional_embedding = MllamaPrecomputedPositionEmbedding(config)
-
-#         # self.pre_tile_positional_embedding = MllamaPrecomputedAspectRatioEmbedding(config, is_gated=True)
-#         # self.post_tile_positional_embedding = MllamaPrecomputedAspectRatioEmbedding(config, is_gated=True)
-
-#         # # layer norms
-#         # self.layernorm_pre = nn.LayerNorm(self.hidden_size)
-#         # self.layernorm_post = nn.LayerNorm(self.hidden_size)
-
-#         # # encoders
-#         # self.transformer = MllamaVisionEncoder(config, config.num_hidden_layers, is_gated=False)
-#         # self.global_transformer = MllamaVisionEncoder(config, config.num_global_layers, is_gated=True)
-
-#         self.post_init()
-
-#     def get_input_embeddings(self):
-#         """
-#         This function is used to fetch the first embedding layer to activate grads on inputs.
-#         """
-#         return self.patch_embedding
-
-#     def apply_class_embedding(self, hidden_state: torch.Tensor) -> torch.Tensor:
-#         batch_size, _, hidden_size = hidden_state.shape
-#         class_embedding = self.class_embedding.expand(batch_size, 1, hidden_size)
-#         hidden_state = torch.cat([class_embedding, hidden_state], dim=1)
-#         return hidden_state
-
-#     @add_start_docstrings_to_model_forward(MLLAMA_VISION_INPUTS_DOCSTRING)
-#     @replace_return_docstrings(output_type=BaseModelOutput, config_class="MllamaVisionConfig")
-#     def forward(
-#         self,
-#         pixel_values: torch.Tensor,
-#         aspect_ratio_ids: torch.Tensor,
-#         aspect_ratio_mask: torch.Tensor,
-#         output_attentions: Optional[bool] = None,
-#         output_hidden_states: Optional[bool] = None,
-#         return_dict: Optional[bool] = None,
-#     ) -> Union[BaseModelOutput, Tuple[torch.Tensor, ...]]:
-#         r"""
-
-#         Returns:
-
-#         Example:
-
-#         ```python
-#         >>> from PIL import Image
-#         >>> import requests
-#         >>> from transformers import AutoProcessor, MllamaVisionModel
-
-#         >>> checkpoint = "meta-llama/Llama-3.2-11B-Vision"
-#         >>> model = MllamaVisionModel.from_pretrained(checkpoint)
-#         >>> processor = AutoProcessor.from_pretrained(checkpoint)
-
-#         >>> url = "https://www.ilankelman.org/stopsigns/australia.jpg"
-#         >>> image = Image.open(requests.get(url, stream=True).raw)
-#         >>> inputs = processor(images=image, return_tensors="pt")
-
-#         >>> output = model(**inputs)
-
-#         >>> print(output.last_hidden_state.shape)
-#         torch.Size([1, 1, 4, 1025, 7680])
-#         ```
-#         """
-#         output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
-#         output_hidden_states = (
-#             output_hidden_states if output_hidden_states is not None else self.config.output_hidden_states
-#         )
-#         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
-
-#         batch_size, num_concurrent_media, num_tiles, num_channels, height, width = pixel_values.shape
-
-#         pixel_values = pixel_values.reshape(batch_size * num_concurrent_media * num_tiles, num_channels, height, width)
-#         aspect_ratio_ids = aspect_ratio_ids.reshape(batch_size * num_concurrent_media, -1)
-
-#         # Patch embedding
-#         patch_embeds = self.patch_embedding(pixel_values.to(self.dtype).to(self.device))
-#         hidden_state = patch_embeds.flatten(2).transpose(1, 2)
-
-#         # Tile embeddings
-#         _, num_patches, dim = hidden_state.shape
-#         hidden_state = hidden_state.reshape(batch_size * num_concurrent_media, num_tiles, -1, dim)
-#         hidden_state = self.pre_tile_positional_embedding(hidden_state, aspect_ratio_ids)
-
-#         # Add cls token
-#         hidden_state = hidden_state.reshape(batch_size * num_concurrent_media * num_tiles, num_patches, dim)
-#         hidden_state = self.apply_class_embedding(hidden_state)
-#         num_patches += 1
-
-#         # Position embeddings
-#         hidden_state = hidden_state.reshape(batch_size * num_concurrent_media, num_tiles, num_patches, dim)
-#         hidden_state = self.gated_positional_embedding(hidden_state, aspect_ratio_ids)
-
-#         hidden_state = self.layernorm_pre(hidden_state)
-
-#         # Compute the number of tokens to pad
-#         num_padding_patches = (8 - (hidden_state.shape[-2] % 8)) % 8
-#         # Compute padding tuple for pad function
-#         padding = (0, 0, 0, num_padding_patches)  # (pad_left, pad_right, pad_left for dim -2, pad_right for dim -2)
-#         # Pad the tensor
-#         hidden_state = F.pad(hidden_state, padding, mode="constant", value=0)
-#         slice_index = -num_padding_patches if num_padding_patches > 0 else None
-
-#         # Prepare attention mask
-#         attention_mask = aspect_ratio_mask.reshape(batch_size * num_concurrent_media, -1)
-#         attention_mask = _prepare_aspect_ratio_attention_mask(
-#             aspect_ratio_mask=attention_mask,
-#             num_patches=self.num_patches,
-#             target_length=hidden_state.shape[2],
-#             dtype=self.dtype,
-#         )
-
-#         # Apply encoder
-#         hidden_state = hidden_state.view(batch_size * num_concurrent_media, -1, dim)
-#         output = self.transformer(
-#             hidden_state,
-#             attention_mask=attention_mask,
-#             output_hidden_states=True,
-#             output_attentions=output_attentions,
-#         )
-#         hidden_state = output[0]
-
-#         hidden_state = self.layernorm_post(hidden_state)
-
-#         # Apply global encoder
-#         hidden_state = hidden_state.reshape(
-#             batch_size * num_concurrent_media, num_tiles, num_patches + num_padding_patches, dim
-#         )
-#         hidden_state = self.post_tile_positional_embedding(hidden_state, aspect_ratio_ids)
-#         hidden_state = hidden_state.reshape(
-#             batch_size * num_concurrent_media, num_tiles * (num_patches + num_padding_patches), dim
-#         )
-#         global_output = self.global_transformer(
-#             hidden_state,
-#             attention_mask=attention_mask,
-#             output_hidden_states=output_hidden_states,
-#             output_attentions=output_attentions,
-#         )
-#         hidden_state = global_output[0]
-
-#         # Remove padding form hidden state
-#         hidden_state = hidden_state.reshape(
-#             batch_size * num_concurrent_media, num_tiles, num_patches + num_padding_patches, dim
-#         )
-#         hidden_state = hidden_state[:, :, :slice_index]
-#         hidden_state = hidden_state.reshape(batch_size, num_concurrent_media, num_tiles, num_patches, dim)
-
-#         # Collect intermediate layer outputs from encoder output
-#         all_intermediate_hidden_states = output[1]
-#         intermediate_hidden_states = torch.stack(all_intermediate_hidden_states, dim=-1)
-#         intermediate_hidden_states = intermediate_hidden_states[..., self.intermediate_layers_indices]
-
-#         # Remove padding from intermediate hidden states
-#         intermediate_hidden_states = intermediate_hidden_states.reshape(
-#             batch_size * num_concurrent_media, num_tiles, num_patches + num_padding_patches, -1
-#         )
-#         intermediate_hidden_states = intermediate_hidden_states[:, :, :slice_index]
-#         intermediate_hidden_states = intermediate_hidden_states.reshape(
-#             batch_size, num_concurrent_media, num_tiles, num_patches, -1
-#         )
-
-#         # Concatenate final hidden state and intermediate hidden states
-#         hidden_state = torch.cat([hidden_state, intermediate_hidden_states], dim=-1)
-
-#         if output_hidden_states:
-#             hidden_states = tuple(all_intermediate_hidden_states) + tuple(global_output[1])
-#         else:
-#             hidden_states = None
-
-#         if output_attentions:
-#             # global transformer in contrast to `self.transformer` doesn't always return hidden states so we might go index out-of-range
-#             global_attn = tuple(global_output[2]) if output_hidden_states else tuple(global_output[1])
-#             attentions = tuple(output[2]) + global_attn
-#         else:
-#             attentions = None
-
-#         if not return_dict:
-#             return tuple(v for v in [hidden_state, hidden_states, attentions] if v is not None)
-
-#         return BaseModelOutput(
-#             last_hidden_state=hidden_state,
-#             hidden_states=hidden_states,
-#             attentions=attentions,
-#         )
 
 class MllamaWMConfig:
     r"""
@@ -386,39 +115,14 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         else: 
             self.embed_to_img_projector = MultiModalProjector(self.embed_output_dim, self.text_config_hidden_size)#.vision_output_dim)
         
-        # self.vocab_size = config.text_config.vocab_size
-        # self.hidden_size = config.text_config.hidden_size
-        # self.max_num_tiles = config.vision_config.max_num_tiles
-        # self.vision_output_dim = config.vision_config.vision_output_dim
-        # self.pad_token_id = self.config.pad_token_id if self.config.pad_token_id is not None else -1
         self.max_num_tiles = 1
         self.wm_config = config.wm_config
         self.num_patches = 1
         self.vision_model = None
-        # self.wm_model = Dreamer.from_pretrained(path = wm_config.from_ckpt, obs_space = obs_space,
-        #                                         act_space = action_space,
-        #                                         config = wm_config,
-        #                                         dataset = None,#success_val_dataset,
-        #                                         logger = None,
-        #                                         expert_dataset= None )#to('cuda')#None #MllamaVisionModel._from_config(config.vision_config)
-        # self.model.requires_grad_(requires_grad=False)
-        # checkpoint = torch.load(wm_config.from_ckpt)
-        # self.wm_model.load_state_dict(checkpoint['agent_state_dict'], strict=False)
-        # self.wm_model.eval()
-        # self._freeze_embeddings()
-        # self.language_model = MllamaForCausalLM._from_config(config.text_config)
-        # self.multi_modal_projector = nn.Linear(
-        #     config.vision_config.vision_output_dim,
-        #     config.text_config.hidden_size,
-        #     bias=True,
-        # )
+       
         self.post_init()
     
-    ## hack to remove the vision model and replace the multi-modal projector
-    # def remove_vision_model(self):
-        # return 
-        # self.vision_model = None
-        # self.embed_to_img_projector = MultiModalProjector(self.embed_output_dim, self.text_config_hidden_size)#.vision_output_dim)
+
         
     def initialize_vision_model(self):
         wm_config = Config(self.wm_config['defaults'])
@@ -436,7 +140,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         self.wm_model = Dreamer.from_pretrained(path = wm_config.from_ckpt, obs_space = obs_space,
                                                 act_space = action_space,
                                                 config = wm_config,
-                                                dataset = None,#success_val_dataset,
+                                                dataset = None,
                                                 logger = None,
                                                 expert_dataset= None).to(torch.float32)
         self.wm_model.requires_grad_(requires_grad=False)
@@ -444,9 +148,7 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         
     def process_batch_vision(self, images, states, actions, is_first, is_terminal, actual_lengths):
         dict = {}
-        # states = torch.tensor(states)
-        # actions = torch.tensor(actions)
-        # images = torch.tensor(images)
+ 
         
         B, T, H, W, C = images.shape
         if T > self.num_history_images + self.imagined_steps:
@@ -458,32 +160,23 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
             is_first = is_first.reshape(-1, T//6, 1)
             is_terminal = is_terminal.reshape(-1, T//6, 1)
             actual_lengths = actual_lengths.reshape(B*6)
-        # is_first = torch.tensor(is_first)
-        # is_terminal = torch.tensor(is_terminal)
-        # for i in range(length):
-            # for key in images:
+
         img_keys = self.wm_config['defaults']['obs_keys']
         dict[img_keys[0]] = images[:,:,:H//2,]
         dict[img_keys[1]] = images[:,:,H//2:,]    
-        # for key in states:
-            # dict[key] = states[key]
-        # dict['robot0_eef_pos'] = states[:,:, :3]
-        # dict['robot0_eef_quat'] = states[:,:, 3:7]
-        # dict['robot0_gripper_qpos'] = states[:,:, 7:]
+
         dict['state'] = states
         dict['action'] = actions
         dict['is_first'] = is_first[:, :, 0]
         dict['is_terminal'] = is_terminal[:, :, 0]
-        # for key in actions:
-            # dict[key] = actions[key]
+
         batch_embeds = self.wm_model._wm.get_latent(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
         # batch_embeds = self.wm_model._wm.get_latent_gt(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
-        # breakpoint()
+
         ## reshape the batch_embeds to the original shape
         B, T_hat, Z = batch_embeds.shape
         if T > self.num_history_images + self.imagined_steps:
             batch_embeds = batch_embeds.reshape(B//6, T_hat* 6, -1)
-        # breakpoint()
         return batch_embeds
     
     def init_dataset_config(self, config):
@@ -561,12 +254,12 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         # If we're in pre-fill or cacheless decoding step, then we need pixel_values and aspect ratios
         # to compute image hidden states, otherwise they are cached within each cross attn layer
         if cache_position[0] == 0:
-            model_inputs["pixel_values"] = pixel_values#.to(torch.bfloat16)
-            model_inputs['actions'] = actions#.to(torch.bfloat16)
-            model_inputs['states'] = states#.to(torch.bfloat16)
-            model_inputs['is_first'] = is_first#.to(torch.bfloat16)
-            model_inputs['is_terminal'] = is_terminal#.to(torch.bfloat16)
-            model_inputs['lengths'] = lengths#.to(torch.bfloat16)
+            model_inputs["pixel_values"] = pixel_values
+            model_inputs['actions'] = actions
+            model_inputs['states'] = states
+            model_inputs['is_first'] = is_first
+            model_inputs['is_terminal'] = is_terminal
+            model_inputs['lengths'] = lengths
             model_inputs["aspect_ratio_ids"] = aspect_ratio_ids
             model_inputs["aspect_ratio_mask"] = aspect_ratio_mask
 
@@ -660,39 +353,23 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
             raise ValueError("`pixel_values` and `cross_attention_states` cannot be provided simultaneously")
 
         if pixel_values is not None:
-        #     if aspect_ratio_ids is None:
-        #         raise ValueError("`aspect_ratio_ids` must be provided if `pixel_values` is provided")
-            # get vision tokens from vision model
-            # vision_outputs = self.vision_model(
-            #     pixel_values=pixel_values,
-            #     aspect_ratio_ids=aspect_ratio_ids,
-            #     aspect_ratio_mask=aspect_ratio_mask,
-            #     output_hidden_states=output_hidden_states,
-            #     output_attentions=output_attentions,
-            #     return_dict=return_dict,
-            # )
+
             vision_outputs = self.process_batch_vision(images = pixel_values, actions = actions, states= states, is_first = is_first, is_terminal = is_terminal, actual_lengths = lengths)
-            # num_tokens = vision_outputs.shape[1]
             origin_vision_outputs = self.embed_to_img_projector(vision_outputs.to(self.dtype))
             if self.use_additional_projection:
                 origin_vision_outputs = self.multi_modal_projector(origin_vision_outputs)
-            # cross_attention_states = vision_outputs[0]
-            ## latent is preprocessed by processor to saved as pixel_values, have the shape of (batch_size, num_images, embedding_size)
-            # num_tokens = pixel_values.shape[1]
-            cross_attention_states = origin_vision_outputs.to(self.dtype)#vision_outputs
-            # cross_attention_states = self.multi_modal_projector(cross_attention_states).reshape(
-                # -1, cross_attention_states.shape[-2], self.hidden_size
-            # )
+  
+            cross_attention_states = origin_vision_outputs.to(self.dtype)
+
             cross_attention_states = cross_attention_states.reshape(-1, cross_attention_states.shape[-2], self.hidden_size)
-            # cross_attention_states = cross_attention_states.to(self.dtype)
+        
 
         if cross_attention_mask is not None:
-            ## current hack to change the max_num_tiles from 4 to 1
-            # cross_attention_mask = cross_attention_mask[:, :, :, :1]
+   
             
             cross_attention_mask, full_text_row_masked_out_mask = _prepare_cross_attention_mask(
                 cross_attention_mask,
-                num_vision_tokens=self.num_patches,#num_tokens,#self.vision_model.num_patches,
+                num_vision_tokens=self.num_patches,
                 dtype=self.dtype,
             )
         else:
@@ -779,63 +456,8 @@ class MllamaWMImageProcessor(BaseImageProcessor):
         self.do_convert_rgb = do_convert_rgb
         self.do_resize = do_resize
         self.max_image_tiles = 1
-        # self.size = size if size is not None else {"height": 224, "width": 224}
-        # self.resample = resample
-        # self.do_rescale = do_rescale
-        # self.rescale_factor = rescale_factor
-        # self.do_normalize = do_normalize
-        # self.image_mean = image_mean if image_mean is not None else IMAGENET_STANDARD_MEAN
-        # self.image_std = image_std if image_std is not None else IMAGENET_STANDARD_STD
-        # self.do_pad = do_pad
-        # self.max_image_tiles = max_image_tiles
-        # config = Config(config['defaults'])
-        # action_space = Box(-1, 1, shape = config.action_space)
-        # config.num_actions = action_space.n if hasattr(action_space, "n") else action_space.shape[0]
 
-        # obs_space = {}
-        # for key, value in config.observation_space.items():
-        #     if 'robot' in key:
-        #         obs_space[key] = Box(-1, 1, shape = value)
-        #     else: 
-        #         obs_space[key] = Box(0, 1, shape = value)
-        # obs_space = Dict(obs_space)
-        # self.model = Dreamer.from_pretrained(path = config.from_ckpt, obs_space = obs_space,
-        # act_space = action_space,
-        # config = config,
-        # dataset = None,#success_val_dataset,
-        # logger = None,
-        # expert_dataset= None ).to(device)#to('cuda')
-        # self.device = device
-        # self.model.requires_grad_(requires_grad=False)
-        # checkpoint = torch.load(config.from_ckpt)
-        # self.model.load_state_dict(checkpoint['agent_state_dict'])
-        # validate_mllama_preprocess_arguments(self.do_resize, self.size, self.do_pad, self.max_image_tiles)
 
-    # def process_batch_vision(self, images, states, actions, is_first, is_terminal, mode = 'z'):
-    #     dict = {}
-    #     states = torch.tensor(states)
-    #     actions = torch.tensor(actions)
-    #     images = torch.tensor(images)
-        
-    #     B, T, H, W, C = images.shape
-    #     is_first = torch.tensor(is_first)
-    #     is_terminal = torch.tensor(is_terminal)
-    #     # for i in range(length):
-    #         # for key in images:
-    #     dict['robot0_eye_in_hand_image'] = images[:,:,:H//2,]
-    #     dict['robot0_agentview_front_image'] = images[:,:,H//2:,]    
-    #     # for key in states:
-    #         # dict[key] = states[key]
-    #     dict['robot0_eef_pos'] = states[:,:, :3]
-    #     dict['robot0_eef_quat'] = states[:,:, 3:7]
-    #     dict['robot0_gripper_qpos'] = states[:,:, 7:]
-    #     dict['action'] = actions
-    #     dict['is_first'] = is_first[:, :, 0]
-    #     dict['is_terminal'] = is_terminal[:, :, 0]
-    #     # for key in actions:
-    #         # dict[key] = actions[key]
-    #     batch_embeds = self.model.get_latent(dict, mode=mode)
-    #     return batch_embeds
     
     def __call__(self, images, states, actions, is_first, is_terminal, lengths, **kwargs) -> BatchFeature:
         """Preprocess an image or a batch of images. with actions and states, is_first"""
@@ -850,16 +472,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
         lengths: np.ndarray,
         do_convert_rgb: Optional[bool] = None,
         do_resize: Optional[bool] = None,
-        # size: Optional[Dict[str, int]] = None,
-        # resample: Optional[PILImageResampling] = None,
-        # do_rescale: Optional[bool] = None,
-        # rescale_factor: Optional[float] = None,
-        # do_normalize: Optional[bool] = None,
-        # image_mean: Optional[Union[float, List[float]]] = None,
-        # image_std: Optional[Union[float, List[float]]] = None,
-        # do_pad: Optional[bool] = None,
-        # max_image_tiles: Optional[int] = None,
-        # input_data_format: Optional[Union[str, ChannelDimension]] = None,
+  
         return_tensors: Optional[Union[str, TensorType]] = None,
     ):
         """
@@ -913,31 +526,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
                 - **aspect_ratio_ids** (`TensorType`): The aspect ratio ids of the images.
                 - **num_tiles** (`List[List[int]]`): The number of tiles for each image in the batch.
         """
-        # do_convert_rgb = do_convert_rgb if do_convert_rgb is not None else self.do_convert_rgb
-        # do_resize = do_resize if do_resize is not None else self.do_resize
-        # size = size if size is not None else self.size
-        # resample = resample if resample is not None else self.resample
-        # do_rescale = do_rescale if do_rescale is not None else self.do_rescale
-        # rescale_factor = rescale_factor if rescale_factor is not None else self.rescale_factor
-        # do_normalize = do_normalize if do_normalize is not None else self.do_normalize
-        # image_mean = image_mean if image_mean is not None else self.image_mean
-        # image_std = image_std if image_std is not None else self.image_std
-        # do_pad = do_pad if do_pad is not None else self.do_pad
-        # max_image_tiles = max_image_tiles if max_image_tiles is not None else self.max_image_tiles
-
-        # validate_preprocess_arguments(
-        #     do_rescale=do_rescale,
-        #     rescale_factor=rescale_factor,
-        #     do_normalize=do_normalize,
-        #     image_mean=image_mean,
-        #     image_std=image_std,
-        #     do_resize=do_resize,
-        #     size=size,
-        #     resample=resample,
-        # )
-
-        # extra validation
-        # _validate_mllama_preprocess_arguments(do_resize, size, do_pad, max_image_tiles)
+    
 
         images_list = make_list_of_images(images)
 
@@ -955,8 +544,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
                 'is_first': is_first,
                 'is_terminal': is_terminal,
                 'lengths': lengths,
-                # "aspect_ratio_ids": aspect_ratio_ids,
-                # "aspect_ratio_mask": aspect_ratio_mask,
+
             },
             tensor_type=return_tensors,
         )
@@ -1128,7 +716,7 @@ class MllamaWMProcessor(ProcessorMixin):
     """
 
     attributes = ["image_processor", "tokenizer"]
-    image_processor_class = "MllamaImageProcessor" #"MllamaImageProcessor"
+    image_processor_class = "MllamaImageProcessor" 
     tokenizer_class = "PreTrainedTokenizerFast"
 
     def __init__(self, image_processor, tokenizer):
@@ -1141,87 +729,8 @@ class MllamaWMProcessor(ProcessorMixin):
         super().__init__(image_processor, tokenizer)
     
     
-    # @classmethod
-    # def from_pretrained(
-    #     cls,
-    #     pretrained_model_name_or_path: Union[str, os.PathLike],
-    #     cache_dir: Optional[Union[str, os.PathLike]] = None,
-    #     force_download: bool = False,
-    #     local_files_only: bool = False,
-    #     token: Optional[Union[str, bool]] = None,
-    #     revision: str = "main",
-    #     **kwargs,
-    # ):
-    #     r"""
-    #     Instantiate a processor associated with a pretrained model.
 
-    #     <Tip>
 
-    #     This class method is simply calling the feature extractor
-    #     [`~feature_extraction_utils.FeatureExtractionMixin.from_pretrained`], image processor
-    #     [`~image_processing_utils.ImageProcessingMixin`] and the tokenizer
-    #     [`~tokenization_utils_base.PreTrainedTokenizer.from_pretrained`] methods. Please refer to the docstrings of the
-    #     methods above for more information.
-
-    #     </Tip>
-
-    #     Args:
-    #         pretrained_model_name_or_path (`str` or `os.PathLike`):
-    #             This can be either:
-
-    #             - a string, the *model id* of a pretrained feature_extractor hosted inside a model repo on
-    #               huggingface.co.
-    #             - a path to a *directory* containing a feature extractor file saved using the
-    #               [`~SequenceFeatureExtractor.save_pretrained`] method, e.g., `./my_model_directory/`.
-    #             - a path or url to a saved feature extractor JSON *file*, e.g.,
-    #               `./my_model_directory/preprocessor_config.json`.
-    #         **kwargs
-    #             Additional keyword arguments passed along to both
-    #             [`~feature_extraction_utils.FeatureExtractionMixin.from_pretrained`] and
-    #             [`~tokenization_utils_base.PreTrainedTokenizer.from_pretrained`].
-    #     """
-    #     kwargs["cache_dir"] = cache_dir
-    #     kwargs["force_download"] = force_download
-    #     kwargs["local_files_only"] = local_files_only
-    #     kwargs["revision"] = revision
-
-    #     use_auth_token = kwargs.pop("use_auth_token", None)
-    #     if use_auth_token is not None:
-    #         warnings.warn(
-    #             "The `use_auth_token` argument is deprecated and will be removed in v5 of Transformers. Please use `token` instead.",
-    #             FutureWarning,
-    #         )
-    #         if token is not None:
-    #             raise ValueError(
-    #                 "`token` and `use_auth_token` are both specified. Please set only the argument `token`."
-    #             )
-    #         token = use_auth_token
-
-    #     if token is not None:
-    #         kwargs["token"] = token
-
-    #     args = cls._get_arguments_from_pretrained(pretrained_model_name_or_path, **kwargs)
-    #     processor_dict, kwargs = cls.get_processor_dict(pretrained_model_name_or_path, **kwargs)
-
-    #     return cls.from_args_and_dict(args, processor_dict, **kwargs) 
-    # @classmethod
-    # def _get_arguments_from_pretrained(cls, pretrained_model_name_or_path, **kwargs):
-    #     args = []
-    #     transformers_module = globals()
-    #     for attribute_name in cls.attributes:
-    #         class_name = getattr(cls, f"{attribute_name}_class")
-    #         if isinstance(class_name, tuple):
-    #             classes = tuple(getattr(transformers_module, n) if n is not None else None for n in class_name)
-    #             use_fast = kwargs.get("use_fast", True)
-    #             if use_fast and classes[1] is not None:
-    #                 attribute_class = classes[1]
-    #             else:
-    #                 attribute_class = classes[0]
-    #         else:
-    #             attribute_class = transformers_module[class_name]#getattr(transformers_module, class_name)
-
-    #         args.append(attribute_class.from_pretrained(pretrained_model_name_or_path, **kwargs))
-    #     return args
     def init_dataset_config(self, config) -> None:
         self.latent_mode = config.latent_mode 
         self.num_history_images = config.num_history_images
@@ -1238,8 +747,7 @@ class MllamaWMProcessor(ProcessorMixin):
         is_terminal: Optional[np.ndarray] = None,   
         lengths: Optional[np.ndarray] = None,
         text: Optional[Union[TextInput, PreTokenizedInput, List[TextInput], List[PreTokenizedInput]]] = None,
-        # audio=None,
-        # videos=None,
+
         **kwargs: Unpack[MllamaProcessorKwargs],
     ) -> BatchFeature:
         """

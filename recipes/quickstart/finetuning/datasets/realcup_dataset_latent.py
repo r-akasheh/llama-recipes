@@ -82,48 +82,7 @@ def convert_images_in_batches(images, batch_size=1000, max_workers=None):
             pil_images.extend(pil_batch)
     
     return pil_images
-# def compute_metrics(eval_pred):
-#     """
-#     Compute evaluation metrics for VQA generation task.
 
-#     Args:
-#         eval_pred: A tuple containing (predictions, labels)
-#             - predictions: Generated token IDs from the model
-#             - labels: True token IDs
-
-#     Returns:
-#         A dictionary with metric names as keys and metric values as values.
-#     """
-#     decoded_preds, decoded_labels= eval_pred
-
-
-#     # Convert to lowercase for case-insensitive comparison
-#     decoded_preds = [pred.lower() for pred in decoded_preds]
-#     decoded_labels = [label.lower() for label in decoded_labels]
-
-#     # Calculate accuracy: exact match
-#     accuracy = accuracy_score(decoded_labels, decoded_preds)
-
-#     # For binary metrics, map to binary labels
-#     label_mapping = {"failure": 0, "success": 1}
-#     binary_preds = [label_mapping.get(pred, -1) for pred in decoded_preds]
-#     binary_labels = [label_mapping.get(label, -1) for label in decoded_labels]
-
-#     # Remove instances where prediction is invalid (-1)
-#     valid_indices = [i for i, pred in enumerate(binary_preds) if pred != -1]
-#     binary_preds = [binary_preds[i] for i in valid_indices]
-#     binary_labels = [binary_labels[i] for i in valid_indices]
-
-#     precision, recall, f1, _ = precision_recall_fscore_support(
-#         binary_labels, binary_preds, average='binary', pos_label=1
-#     )
-
-#     return {
-#         'accuracy': accuracy,
-#         'precision': precision,
-#         'recall': recall,
-#         'f1': f1,
-#     }
 def check_header(targets,seq):
     for i in range(len(seq)-3):
         if seq[i:i+3] in targets:
@@ -243,7 +202,6 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
 
 
     def _generate_examples(self, hdf5_paths, question_path = None, stride_size = None, answer_path = None, 
-                        #    failure_analysis_path = None, 
                            answer_type = 'sentence', num_history_images = 1, imagined_steps = 0,
                            start_index = None):
         """Yields examples from the HDF5 file."""
@@ -255,296 +213,109 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
             with open(answer_path) as file:
                 answers = json.load(file)
                 answer_template = answers[answer_type]
-        resize_transform = transforms.Resize((128, 64))
-        # if failure_analysis_path is not None:
-        #     with open(failure_analysis_path) as file:
-        #         failure_analysis = json.load(file)
-        #         failure_analysis_template = failure_analysis
+        
         for hdf5_path in hdf5_paths:
-            # init_time = time.time()
             with h5py.File(hdf5_path, 'r') as f:
                 trajectories = f['data'].keys()  # Assuming each trajectory is a key
-                # trajectories = list(trajectories)[:10]
-                # data = f['data']
+                
                 for traj_id, traj in enumerate(trajectories):
-                    if answer_type == 'behavior' or answer_type == 'open-word':
+                    if answer_type == 'open-word':
                         if f['data'][traj].attrs['label'] < 3:
                             label = f['data'][traj].attrs['label']  # 0 or 1
                         else: 
                             label = 0
-                        loop = 0
                         num_loop = 1
+                        ## the failure data is less than the other two modes, so we augment the failure data by 3 times
                         if label == 2 and 'test' not in hdf5_path:
                             num_loop = 3 # 4
                   
-                    else: 
-                        label = f['data'][traj].attrs['label']
-                        num_loop = 1
-                        loop = 0  
+                    
                     for loop in range(num_loop):
-                        # if traj not in failure_analysis_template.keys():
-                        #     # skip the success traj and only train with failure traj
-                        #     continue
+                       
                         length = len(f['data'][traj]['obs']['cam_wrist_view_image'])
-                        # print('length', length)
                         
-                        # if traj in failure_analysis_template.keys():
-                        #     failure_frame_id = failure_analysis_template[traj]['frame_id']
-                        # else: 
-                        #     failure_frame_id = length
-                        # if stride_size is not None:
-                            # assert stride_size == num_history_images + imagined_steps, f"{stride_size} should be equal to {num_history_images} + {imagined_steps}" 
-                        
-                        ## two modes of generating the dataset
-                        ## one is to 
-                        ## two views of the same trajectory
-                        ## get the end_stride as the largest multiple of stride_size that is less than length
-                        if imagined_steps == 0:
-                            ## feed in all the images to get the latent and only subsample 16 latent to feed in the vlm
-                            
-                        # end_stride = length - length%stride_size -stride_size +1 if stride_size is not None else 1
-                        # end_stride = length - stride_size +1 if stride_size is not None else 1
-                        # for i in range(0, end_stride, stride_size):
-                        ## only get the last stride in the length
-                        # for i in range(length - stride_size, length-stride_size+1, stride_size):
-                            # print('length', length)
-                            # if stride_size is None:
-                                # if imagined_steps  == 0:
-                                    # stop_index = None
-                                # else: 
-                                    # stop_index = -imagined_steps
-                                # start_index = -num_history_images
-                            # else: 
-                                # start_index = i 
-                                # stop_index = i + num_history_images
-                            # print('start_index, end_index', start_index, stop_index)
-                            
-                            wrist_images = f['data'][traj]['obs']['cam_wrist_view_image']
-                            front_images = f['data'][traj]['obs']['cam_front_view_image']
-                        
-                            ## concatenate the two views
-                            # start_time = time.time()
-                            # images = wrist_images
-                            states = []
-                            images = np.concatenate((front_images,wrist_images), axis=1)
-                            
-                            for key in ['state']:
-                                states.append(f['data'][traj]['obs'][key])
-                            states = np.concatenate(states, axis=1)
-                            actions = f['data'][traj]['actions']# pos, axis angle, gripper
-                            # assert actions.shape == (60,7), f"actions should have 60 rows and 7 columns, but got {actions.shape}"
-                            is_first = np.zeros((length,1))
-                            is_first[0,:] = 1
-                            is_first = is_first
-                            is_first[0,:] = 1
-                            is_terminal = np.zeros((length,1))
-                            is_terminal = is_terminal
-                            print('latent 64 dataset')
-                            # images = images[-30:-29]
-                            # states = states[-30:-29]
-                            # actions = actions[-30:-29]
-                            # is_first = is_first[-30:-29]
-                            # is_terminal = is_terminal[-30:-29]
-                            # length = 1
-                            if length != 160:
-                                ## padding all the images to 160 by repeating the last one
-                                cut_length = length - 15
-                                images = images[:cut_length]
-                                actions = actions[:cut_length]
-                                states = states[:cut_length]
-                                is_first = is_first[:cut_length]
-                                is_terminal = is_terminal[:cut_length]
-                                if cut_length < 160:
-                                
-                                    images = np.concatenate((images, np.repeat(images[-1:], 160-cut_length, axis=0)), axis=0)
-                                    states = np.concatenate((states, np.repeat(states[-1:], 160-cut_length, axis=0)), axis=0)
-                                    actions = np.concatenate((actions, np.repeat(actions[-1:], 160-cut_length, axis=0)), axis=0)
-                                    is_first = np.concatenate((is_first, np.repeat(is_first[-1:], 160-cut_length, axis=0)), axis=0)
-                                    is_terminal = np.concatenate((is_terminal, np.repeat(is_terminal[-1:], 160-cut_length, axis=0)), axis=0)
-                                    length = cut_length
-                                else: 
-                                    images = images[:160]
-                                    states = states[:160]
-                                    actions = actions[:160]
-                                    is_first = is_first[:160]
-                                    is_terminal = is_terminal[:160]
-                                    length = 160
-                            else:
-                                images = images[:160]
-                                states = states[:160]
-                                actions = actions[:160]
-                                is_first = is_first[:160]
-                                is_terminal = is_terminal[:160]
-                                length = 160
-                            
-                                
+                        ## hdf5 file path folder + norm_dict_abs.json
+                        norm_dict_path = os.path.join(os.path.dirname(hdf5_path), 'norm_dict_abs.json')
+                        with open(norm_dict_path, 'r') as file:
+                            norm_dict = json.load(file)
+                        for key in norm_dict.keys():
+                            norm_dict[key] = np.array(norm_dict[key])
+                        if length != 160:
+                            ## remove the last 15 images that contains the release of the grasp
+                            cut_length = length - 15
                         else: 
-                            print('length', length)
-                            with open('/data/wm_data/GraspCup_data/norm_dict_abs.json', 'r') as file:
-                                norm_dict = json.load(file)
-                            for key in norm_dict.keys():
-                                norm_dict[key] = np.array(norm_dict[key])
-                            if length != 160:
-                                ## remove the last 15 images that contains the release of the grasp
-                                cut_length = length - 15
-                            else: 
-                                cut_length = length
-                            # cut_length = length
-                            sample_freq = 1
-                            ind_mark = 0 #40
-                            wrist_images = f['data'][traj]['obs']['cam_wrist_view_image'][ind_mark:cut_length][::sample_freq]
-                            front_images = f['data'][traj]['obs']['cam_front_view_image'][ind_mark:cut_length][::sample_freq]
-                            # wrist_images 
-                            # wrist_image0 = f['data'][traj]['obs']['cam_wrist_view_image'][0]
-                            # front_image0 = f['data'][traj]['obs']['cam_front_view_image'][0]
-                            # wrist_images = np.concatenate((wrist_image0[np.newaxis], wrist_images), axis=0)
-                            # front_images = np.concatenate((front_image0[np.newaxis], front_images), axis=0)
-                            ## get the [0, 40, ..., 159] images
-                            states = f['data'][traj]['obs']['state'][ind_mark:cut_length][::sample_freq]
-                            # state0 = f['data'][traj]['obs']['state'][0]
-                            # states = np.concatenate((state0[np.newaxis], states), axis=0)
-                            length = cut_length
-                            actions = f['data'][traj]['actions_abs'][ind_mark:cut_length][sample_freq-1::sample_freq]
-                            # action_last = f['data'][traj]['actions_abs'][39]
-                            # actions = np.concatenate((action_last[np.newaxis], actions), axis=0)
-                            
-                            if length % sample_freq != 0:
-                                actions = np.concatenate((actions, actions[-1:]), axis=0)
-                            
-                            # start_index = 0
-                            begin_index = start_index
-                            ## feed in only the first image to get the imagined latent
-                            wrist_images = wrist_images[begin_index:start_index + num_history_images + imagined_steps]
-                            front_images = front_images[begin_index:start_index + num_history_images + imagined_steps]
-                            ## pad the images to the length of num_history_images + imagined_steps + start_index - begin_index with the last image
-                            if len(wrist_images) < num_history_images + imagined_steps + start_index - begin_index:
-                                padded_length = num_history_images + imagined_steps + start_index - begin_index - len(wrist_images)
-                                wrist_images = np.concatenate((wrist_images, np.repeat(wrist_images[-1:], padded_length, axis=0)), axis=0)
-                                front_images = np.concatenate((front_images, np.repeat(front_images[-1:], padded_length, axis=0)), axis=0)
-                            # wrist_images = f['data'][traj]['obs']['cam_wrist_view_image'][begin_index:start_index + num_history_images]
-                            # front_images = f['data'][traj]['obs']['cam_front_view_image'][begin_index:start_index + num_history_images]
-                            
-                            # states = []
-                            images = np.concatenate((front_images,wrist_images), axis=1)
-                            # for key in ['state']:
-                                # states.append(f['data'][traj]['obs'][key][begin_index:start_index + num_history_images])
-                                # states.append(f['data'][traj]['obs'][key][begin_index:start_index + num_history_images+imagined_steps])
-                            states = states[begin_index:start_index + num_history_images+imagined_steps]
-                            ## normalize states
-                            ob_min = norm_dict['ob_min']
-                            ob_max = norm_dict['ob_max']
-                            states = (states - ob_min)/(ob_max - ob_min)
-                            states = 2* states - 1
-                            ## padding the states
-                            if len(states) < num_history_images + imagined_steps + start_index - begin_index:
-                                padded_length = num_history_images + imagined_steps + start_index - begin_index - len(states)
-                                states = np.concatenate((states, np.repeat(states[-1:], padded_length, axis=0)), axis=0)
-                            # states = np.concatenate(states, axis=1)
-                            # actions = actions[:start_index + num_history_images+imagined_steps]# pos, axis angle, gripper
-                            # print('actions', actions.shape)
-                            # assert actions.shape == (60,7), f"actions should have 60 rows and 7 columns, but got {actions.shape}"
-                            is_first = np.zeros((num_history_images + imagined_steps + start_index,1))
-                            is_first[0,:] = 1
-                            is_first = is_first
-                            is_first[0,:] = 1
-                            is_terminal = np.zeros((num_history_images+imagined_steps + start_index,1))
-                            is_terminal = is_terminal
-                            # breakpoint()
-                            ## pad the actions and is_first, is_terminal to 120
-                            # if length != 160: ## e.g. 120
-                            #     cut_length = length -15 #-begin_index#- start_index
-                            #     actions = actions[begin_index:cut_length]
-                            #     is_first = is_first[begin_index:cut_length]
-                            #     is_terminal = is_terminal[begin_index:cut_length]
-                            #     ## if begin_index = 0, then cut_length - begin index < num_history_images + imagined_steps + start_index
-                            #     ## if begin_index = start_index, then cut_length - begin_index < num_history_images + imagined_steps
-                            #     if cut_length -begin_index< num_history_images+imagined_steps + (begin_index==0)*start_index :
-                            #         padded_length = num_history_images + imagined_steps + (begin_index==0) * start_index - (cut_length - begin_index)
-                            #         actions = np.concatenate((actions, np.repeat(actions[-1:], padded_length, axis=0)), axis=0)
-                            #         is_first = np.concatenate((is_first, np.repeat(is_first[-1:], padded_length, axis=0)), axis=0)
-                            #         is_terminal = np.concatenate((is_terminal, np.repeat(is_terminal[-1:], padded_length, axis=0)), axis=0)
-                            #         length = cut_length -start_index
-                            #         # assert actions.shape[0] == 64, f"actions should have 64 rows, but got {actions.shape[0]}, traj_id: {traj}"
-                            #         # assert actions[start_index:cut_length].shape[0] == length, f"actions should have {length} rows, but got {actions[start_index +num_history_images:cut_length].shape[0]}, traj_id: {traj}"
-                            #     else:
-                            #         actions = actions[:num_history_images+imagined_steps + (begin_index==0) * start_index]
-                            #         is_first = is_first[:num_history_images+imagined_steps + (begin_index==0) * start_index]
-                            #         is_terminal = is_terminal[:num_history_images+imagined_steps + (begin_index==0) * start_index]
-                            #         length = imagined_steps + num_history_images
-                            # else: 
-                            actions = actions[begin_index:num_history_images+imagined_steps + start_index]
-                            ac_min= norm_dict['ac_min']
-                            ac_max = norm_dict['ac_max']
-                            actions = (actions - ac_min)/(ac_max - ac_min)
-                            actions = 2* actions - 1
-                            is_first = is_first[begin_index:num_history_images+imagined_steps + start_index]
-                            # is_first[0,:] = 1
-                            is_terminal = is_terminal[begin_index:num_history_images+imagined_steps + start_index]
-                            length = num_history_images + imagined_steps
-                            ## padding the actions and is_first, is_terminal if length < num_history_images + imagined_steps + start_index
-                            if len(actions) < num_history_images + imagined_steps + start_index - begin_index:
-                                length = length - start_index
-                                padded_length = num_history_images + imagined_steps + start_index - begin_index - len(actions)
-                                actions = np.concatenate((actions, np.repeat(actions[-1:], padded_length, axis=0)), axis=0)
-                                # is_first = np.concatenate((is_first, np.repeat(is_first[-1:], padded_length, axis=0)), axis=0)
-                                # is_terminal = np.concatenate((is_terminal, np.repeat(is_terminal[-1:], padded_length, axis=0)), axis=0)
-                            # assert images.shape[0] == 139, f"images should have 139 rows, but got {images.shape[0]}, traj_id: {traj}"
-                            # assert is_first.shape[0] == 139, f"is_first should have 139 rows, but got {is_first.shape[0]}, traj_id: {traj}"
-                            # assert is_terminal.shape[0] == 139, f"is_terminal should have 139 rows, but got {is_terminal.shape[0]}, traj_id: {traj}"
-                            # assert states.shape[0] == 139, f"states should have 139 rows, but got {states.shape[0]}, traj_id: {traj}"
-                            # assert actions.shape[0] == 139, f"actions should have 139 rows, but got {actions.shape[0]}, traj_id: {traj}"
-                            
-                            # length = imagined_steps + num_history_images
-                        # assert actions.shape[0] == 64, f"actions should have 64 rows, but got {actions.shape[0]}, traj_id: {traj}"
+                            cut_length = length
+                        # cut_length = length
+                        sample_freq = 1
+                        ind_mark = 0 #40
+                        wrist_images = f['data'][traj]['obs']['cam_wrist_view_image'][ind_mark:cut_length][::sample_freq]
+                        front_images = f['data'][traj]['obs']['cam_front_view_image'][ind_mark:cut_length][::sample_freq]
+                        states = f['data'][traj]['obs']['state'][ind_mark:cut_length][::sample_freq]
 
-                        # assert actions.shape[0] == num_history_images + imagined_steps + start_index, f"actions should have {num_history_images + imagined_steps + start_index} rows, but got {actions.shape[0]}, traj_id: {traj}"
-                            ## replace the question token with the actual number
-                            # question = question.replace('START', str(start_index))
-                            # question = question.replace('STOP', str(stop_index))
-                            # print(question)
-                                
-                            # print('Time taken for concatenation :', time.time() - start_time)
-                            # images = f[traj]['images'][:]  # Shape: (1500, H, W, C)
-                            # actions = f[traj]['actions'][:]  # Not used in VQA
-                            # robot_states = f[traj]['robot_states'][:]  # Not used in VQA
+                        length = cut_length
+                        actions = f['data'][traj]['actions_abs'][ind_mark:cut_length][sample_freq-1::sample_freq]
                         
+                        if length % sample_freq != 0:
+                            actions = np.concatenate((actions, actions[-1:]), axis=0)
+                        ## here we are only feeding the sequence from the start_index because the initial steps are moving only very little and we are using absolute position so we can skip the intermediate steps
+                        begin_index = start_index
+                        ## feed in only the first image to get the imagined latent
+                        wrist_images = wrist_images[begin_index:start_index + num_history_images + imagined_steps]
+                        front_images = front_images[begin_index:start_index + num_history_images + imagined_steps]
+                        ## pad the images to the length of num_history_images + imagined_steps + start_index - begin_index with the last image
+                        if len(wrist_images) < num_history_images + imagined_steps + start_index - begin_index:
+                            padded_length = num_history_images + imagined_steps + start_index - begin_index - len(wrist_images)
+                            wrist_images = np.concatenate((wrist_images, np.repeat(wrist_images[-1:], padded_length, axis=0)), axis=0)
+                            front_images = np.concatenate((front_images, np.repeat(front_images[-1:], padded_length, axis=0)), axis=0)
                         
-
-                            # Convert label to 'A' or 'B'
-                            # answer = 'Failure' if label == 0 else 'Success'
+                        images = np.concatenate((front_images,wrist_images), axis=1)
+                       
+                        states = states[begin_index:start_index + num_history_images+imagined_steps]
+                        ## normalize states
+                        ob_min = norm_dict['ob_min']
+                        ob_max = norm_dict['ob_max']
+                        states = (states - ob_min)/(ob_max - ob_min)
+                        states = 2* states - 1
+                        ## padding the states
+                        if len(states) < num_history_images + imagined_steps + start_index - begin_index:
+                            padded_length = num_history_images + imagined_steps + start_index - begin_index - len(states)
+                            states = np.concatenate((states, np.repeat(states[-1:], padded_length, axis=0)), axis=0)
                         
-                            # answer = answer_template['failure'] if label == 0 else  answer_template["success"]
-                            # if stride_size is not None:
-                                # if start_index< failure_frame_id and stop_index > failure_frame_id:
-                                # if stop_index-1 >= failure_frame_id:
-                                    # answer = answer_template['failure']
-                                # else: 
-                                    # answer = answer_template["success"]
-                            # else: 
-                        if answer_type == 'behavior':
-                            answer = answer_template[str(label)]
-                        elif answer_type == 'open-word':
+                        is_first = np.zeros((num_history_images + imagined_steps + start_index,1))
+                        is_first[0,:] = 1
+                        is_first = is_first
+                        is_first[0,:] = 1
+                        is_terminal = np.zeros((num_history_images+imagined_steps + start_index,1))
+                        is_terminal = is_terminal
+                        
+                        actions = actions[begin_index:num_history_images+imagined_steps + start_index]
+                        ac_min= norm_dict['ac_min']
+                        ac_max = norm_dict['ac_max']
+                        actions = (actions - ac_min)/(ac_max - ac_min)
+                        actions = 2* actions - 1
+                        is_first = is_first[begin_index:num_history_images+imagined_steps + start_index]
+                        
+                        is_terminal = is_terminal[begin_index:num_history_images+imagined_steps + start_index]
+                        length = num_history_images + imagined_steps
+                        ## padding the actions and is_first, is_terminal if length < num_history_images + imagined_steps + start_index
+                        if len(actions) < num_history_images + imagined_steps + start_index - begin_index:
+                            length = length - start_index
+                            padded_length = num_history_images + imagined_steps + start_index - begin_index - len(actions)
+                            actions = np.concatenate((actions, np.repeat(actions[-1:], padded_length, axis=0)), axis=0)
+              
+                            
+                 
+                       if answer_type == 'open-word':
                             answer_list = answer_template[str(label)]
                             answer_num = len(answer_list)
                             answer = answer_list[np.random.randint(answer_num)]
-                        else: 
-                            answer = answer_template['failure'] if label in [1,2] else  answer_template["success"]
                         
-                        # imageio.imsave(f'test_{self.index}.png', images[0])
-                        # self.index += 1
-                        # Convert numpy images to PIL Images
-                        #.resize((128, 64)
+                        
+                        
                         pil_images = [Image.fromarray(img.astype('uint8'), 'RGB').resize((128,64)) for img in images]
-                        # pil_images = convert_images_to_bytes_parallel(images)
-                        # pil_images = Image.open('/home/yilin/Projects/failure_detection/vlm/success_exp_traj_100.gif')
-                        # pil_images = convert_images_in_batches(images)
-                        # print('Time taken for pil :', time.time() - start_time)
-                        # question = "You are a runtime montior to evaluate the task completion of the robot. The robot's current task goal is to put the cup from the counter and place it into the sink. The images is the last observation of the robot execution for this task, composed of wrist camera view (top) and front camera view (bottom). Answer the following question with one word. Based on the image, is the task success or failure?"
-                        # question = "The robot's current task goal is to put the cup from the counter and place it into the sink. Answer the question with one word. Based on the last image, is the task success or failure?"
-                        # print('Time taken for one traj :', time.time() - init_time)
-                        # start_time = time.time() 
+                        
                         yield f"{hdf5_path}-{traj_id}-{loop}", {
-                            'images': pil_images,#pil_images,#f['data'][traj]['obs']['robot0_eye_in_hand_image'],#images,
+                            'images': pil_images,
                             'states': states,
                             'actions': actions,
                             'is_first': is_first,
@@ -553,7 +324,7 @@ class HDF5VQADataset(datasets.GeneratorBasedBuilder):
                             'answer': answer,
                             'length': length,
                         }
-                        # print('Time taken for yield :', time.time() - start_time)   
+                      
 def decode_images(example):
     """
     Decodes JPEG bytes back into PIL Images.
@@ -607,7 +378,7 @@ class RobocasaDatacollector:
             is_first.append(example["is_first"])   
             is_terminal.append(example["is_terminal"]) 
             lengths.append(example["length"])
-        # breakpoint()
+  
         batch = tokenize_dialogs(dialog, images, states, actions,  is_first, is_terminal,lengths, self.processor)
         return batch
 
@@ -667,15 +438,13 @@ def get_custom_dataset(dataset_config, tokenizer, split, split_ratio=0.9):
             stride_size = dataset_config.stride_size,
             start_index = dataset_config.start_index,
         )
-    dataset.save_to_disk(f'/data/cup_dataset_1_history/{split}')
-    # dataset = dataset.map(decode_images, batched=False, remove_columns=["images_bytes"], num_proc=10)
+   
     return dataset[split]
     
     
    
     
 def get_data_collator(processor, data_config=None):
-    # return lambda x: process(x, processor)
     return RobocasaDatacollector(processor, data_config)
 
 def get_eval_data_collator(processor, data_config=None):

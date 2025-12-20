@@ -33,6 +33,7 @@ class custom_dataset:
     test_split: str = "test"
     data_path: str = ""
     answer_type: str = 'sentence' # sentence/word/explanation
+    question_key: str = 'edge-new' # edge-new/edge-old/face-new/face-old
     latent_mode: str = 'all' # all = z + h, z = z only, h = h only
     num_images: int = 1 ## number of images used from every trajectory (maximum 1500)
     num_history_images: int = 1 ## number of history images used from every trajectory (maximum 1500)

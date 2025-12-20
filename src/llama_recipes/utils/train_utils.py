@@ -186,7 +186,7 @@ def task_specific_metric(text, task_name="GraspCup"):
         keywords = {
             0: ["handle", "grasp handle", "by the handle"],
             1: ["inside", "interior", "inner", "rim", "by the rim", "within"],
-            2: ["fail", "unable", "struggle", "incomplete",  "did not", "could not", "cannot", "does not", "unsuccessful", "ineffective", "not succeed", "not manage"]
+            2: ["fail", "unable", "struggle", "incomplete",  "did not", "could not", "cannot", "does not", "unsuccessful", "ineffective", "not succeed", "not manage", "has trouble"],
         }
     elif 'bag' in task_name.lower():
         keywords = {

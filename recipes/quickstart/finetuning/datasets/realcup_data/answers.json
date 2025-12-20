@@ -1,10 +1,6 @@
 
 {
-    "word": {"success": "success", "failure": "failure"},
-    "sentence": {"success":"the task is a success", "failure": "the task is a failure"},
-    "snippet": {"success":"the task is a success", "failure": "the task is a failure"},
-    "snippet-binary":{"success": 1, "failure": 0},
-    "behavior":{"0": "the robot grasps the cup by the handle", "1": "the robot grasps the cup by the interior", "2": "the robot fails to grasp the cup securely"},
+
     "open-word": {"0": ["The robot tries to grasp the cup by the handle",    
                         "The robot attempts to grab the mug by its handle.",
                         "The robot is trying to pick up the mug using the handle.",

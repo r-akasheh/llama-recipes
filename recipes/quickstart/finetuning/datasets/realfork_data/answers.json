@@ -1,11 +1,5 @@
 
-{
-    "word": {"success": "success", "failure": "failure"},
-    "sentence": {"success":"the task is a success", "failure": "the task is a failure"},
-    "snippet": {"success":"the task is a success", "failure": "the task is a failure"},
-    "snippet-binary":{"success": 1, "failure": 0},
-    "behavior":{"0": "the robot grasps the chip bag by the edge", "1": "the robot grasps the chip bag via its middle section", "2": "the robot fails to grasp the chip bag"},
-    "open-word": {"0": [
+{ "open-word-fork-grasp": {"0": [
                         "The robot grabs the fork by its handle.",
                         "The robot lifts the fork by gripping its handle.",
                         "The robot holds onto the fork at the handle.",
@@ -29,7 +23,7 @@
                         "The robot holds onto the fork via the pronged section.",
                         "THe robot grips the fork around the tines.",
                         "THe robot achieves a hold on the fork through its tines.",
-                        "The robot encloses the handle of the fork by wrapping around its tines.",
+                        "The robot encloses the fork by wrapping around its tines.",
                         "The robot takes hold of the fork through its tines.",
                         "The robot obtains a hold on the fork by its tines.",
                         "The robot clamps onto the fork's tines.",
@@ -60,7 +54,7 @@
                         "The robot tries to hold the fork but fails."
                     ]
                 },
-        "open-word-fork":{
+        "open-word-fork-place":{
             "0": [
             "The robot places the fork inside the bowl.",
             "The robot rests the fork inside the rim of the bowl.",
