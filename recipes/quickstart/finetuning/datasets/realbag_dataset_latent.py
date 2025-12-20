@@ -432,9 +432,9 @@ class RobocasaEvalDatacollector:
 def get_custom_dataset(dataset_config, tokenizer, split, split_ratio=0.9):
     # load_dataset will return DatasetDict that contains all the data in the train set
     if split == 'test':
-        split_file  = f'{split}_relabel_new.hdf5' ## relabel_new
+        split_file  = f'{split}.hdf5' ## relabel_new
     else: 
-        split_file = f'{split}_relabel.hdf5'
+        split_file = f'{split}.hdf5'
     dataset = load_dataset(
             dataset_config.file,
             data_files={
