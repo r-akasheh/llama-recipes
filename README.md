@@ -9,10 +9,10 @@ We **remove the original vision encoder** and instead **project world-model (WM)
 
 The main code lives in `llama-recipes/`:
 
-- 🧩 **Llama Recipes**: [`llama-recipes/`](./llama-recipes/)  
+- 🧩 **Llama Recipes**: [`llama-recipes/`](./)  
   Scripts and utilities related to Llama VLM training/inference.
 
-- 📦 **Datasets**: [`recipes/quickstart/finetuning/datasets/`](./llama-recipes/recipes/quickstart/finetuning/datasets)  
+- 📦 **Datasets**: [`recipes/quickstart/finetuning/datasets/`](./recipes/quickstart/finetuning/datasets)  
   Place the datasets for **cup / bag / fork** tasks here, along with the dataset-loading code.
 
 - 🧠 **Model**: [`mllama_model.py`](./llama-recipes/src/llama_recipes/models/mllama_model.py)  
@@ -20,10 +20,10 @@ The main code lives in `llama-recipes/`:
   - removes the original vision encoder
   - projects WM latents into the LLM language embedding space
 
-- 🔥 **Training**: [`finetuning_wm.py`](./llama-recipes/src/llama_recipes/finetuning_wm.py)  
+- 🔥 **Training**: [`finetuning_wm.py`](./src/llama_recipes/finetuning_wm.py)  
   Script to run finetuning.
 
-- 🔎 **Inference**: [`llama_wm_infer.py`](./llama-recipes/recipes/quickstart/inference/local_inference/llama_wm_infer.py)  
+- 🔎 **Inference**: [`llama_wm_infer.py`](./recipes/quickstart/inference/local_inference/llama_wm_infer.py)  
   Script to run inference for:
   - behavior description generation (Stage 1)
   - behavior selection (Stage 2)
