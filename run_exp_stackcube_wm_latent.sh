@@ -1,16 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Example server-side training launch for custom StackCube WM-latent dataset.
-# Update these paths before running.
-DATA_PATH="/home/rakasheh/master/cassandra/maniskill/data"
-MODEL_PATH="/path/to/local/mllama/Llama-3.2-11B-Vision-Instruct"
-PEFT_OUT="/path/to/output/stackcube_ckpt"
-WM_CONFIG_PATH="/home/rakasheh/master/cassandra/safety/forewarn/configs/wm_example_config_48d_state_only.yaml"
+# Server-side training launch for custom StackCube WM-latent dataset.
+# Single-GPU launch, but keeps PEFT/LoRA, target modules, and wandb enabled.
+
+DATA_PATH="/home/rakasheh/forewarn/data/stackcube_wm"
+MODEL_PATH="/home/rakasheh/forewarn/models/Llama-3.2-11B-Vision-Instruct"
+PEFT_OUT="/home/rakasheh/forewarn/checkpoints/stackcube_ckpt"
+WM_CONFIG_PATH="/home/rakasheh/forewarn/configs/wm_example_config_48d_state_only.yaml"
+DATASET_FILE="/home/rakasheh/forewarn/vlm/llama-recipes/recipes/quickstart/finetuning/datasets/stackcube_wm_latent.py"
+
+mkdir -p /home/rakasheh/forewarn/slurm_logs "${PEFT_OUT}"
+
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+export FSDP_CPU_RAM_EFFICIENT_LOADING=1
+export NCCL_DEBUG=WARN
+export PYTHONFAULTHANDLER=1
+
+source /home/rakasheh/miniconda3/etc/profile.d/conda.sh
+conda activate dreamer
+
+cd /home/rakasheh/forewarn/vlm/llama-recipes
 
 python src/llama_recipes/finetuning_wm.py \
   --dataset custom_dataset \
-  --custom_dataset.file /home/rakasheh/master/cassandra/safety/forewarn/vlm/llama-recipes/recipes/quickstart/finetuning/datasets/stackcube_wm_latent.py \
+  --custom_dataset.file "${DATASET_FILE}" \
   --custom_dataset.data_path "${DATA_PATH}" \
   --custom_dataset.train_split train \
   --custom_dataset.test_split test \
@@ -26,4 +40,11 @@ python src/llama_recipes/finetuning_wm.py \
   --use_wm True \
   --wm_config_path "${WM_CONFIG_PATH}" \
   --batch_size_training 2 \
-  --num_epochs 1
+  --batching_strategy padding \
+  --num_epochs 10 \
+  --use_peft \
+  --peft_method lora \
+  --target_modules ['down_proj','multi_modal_linear','o_proj','k_proj','q_proj','gate_proj','up_proj','v_proj'] \
+  --use_wandb \
+  --dist_checkpoint_root_folder "${PEFT_OUT}/dist_ckpt" \
+  --dist_checkpoint_folder fine-tuned
