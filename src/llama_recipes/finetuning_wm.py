@@ -78,16 +78,22 @@ import json
 #     configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
 #     # final_config = Config(configs['defaults'])
 #     return configs
-def process_config(task_name = 'GraspCup'):
+def process_config(task_name='GraspCup', wm_config_path=None):
     yaml.YAML(typ="safe", pure=True)
+    if wm_config_path is not None:
+        return yaml.load(Path(wm_config_path).read_text())
+
     if 'Cup' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_cup_config.yaml').read_text())
     elif 'Bag' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_bag_config.yaml').read_text())
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_bag_config.yaml').read_text())
     elif 'Fork' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_fork_config.yaml').read_text())
-    # configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
-    # final_config = Config(configs['defaults'])
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_fork_config.yaml').read_text())
+    else:
+        raise ValueError(
+            f"Could not infer WM config from task_name='{task_name}'. "
+            "Provide --wm_config_path /absolute/path/to/wm_config.yaml"
+        )
     return configs
 
 
@@ -229,15 +235,21 @@ def main(**kwargs):
         if train_config.use_wm:
             is_vision = True
             config = MllamaConfig.from_pretrained(train_config.model_name)
-            if 'bag' in dataset_config.data_path:
+            wm_config_path = kwargs.get('wm_config_path', None)
+            task_name = None
+            if 'bag' in dataset_config.data_path.lower():
                 task_name = 'GraspBag'
-            elif 'cup' in dataset_config.data_path:
+            elif 'cup' in dataset_config.data_path.lower():
                 task_name = 'GraspCup'
-            elif 'fork' in dataset_config.data_path:
+            elif 'fork' in dataset_config.data_path.lower():
                 task_name = 'GraspFork'
-            else: 
-                raise ValueError(f"task name {task_name} is not supported")
-            wm_configs = process_config(task_name)
+            elif wm_config_path is None:
+                raise ValueError(
+                    "Could not infer task from dataset path. "
+                    "Please pass --wm_config_path for custom datasets."
+                )
+
+            wm_configs = process_config(task_name=task_name or 'Custom', wm_config_path=wm_config_path)
             # wm_configs = process_config()
             # edit_config = MllamaWMConfig(config, wm_configs)
             config.wm_config = wm_configs

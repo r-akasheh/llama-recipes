@@ -41,26 +41,31 @@ device = accelerator.device
 # Constants
 DEFAULT_MODEL = "meta-llama/Llama-3.2-11B-Vision-Instruct/custom"
 
-def process_config(task_name = 'GraspCup'):
+def process_config(task_name='GraspCup', wm_config_path=None):
     yaml.YAML(typ="safe", pure=True)
+    if wm_config_path is not None:
+        return yaml.load(Path(wm_config_path).read_text())
     if 'Cup' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_cup_config.yaml').read_text())
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_cup_config.yaml').read_text())
     elif 'Bag' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_bag_config.yaml').read_text())
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_bag_config.yaml').read_text())
     elif 'Fork' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent/'../../configs/wm_fork_config.yaml').read_text())
-    else: 
-        raise ValueError('task name not recognized')
+        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_fork_config.yaml').read_text())
+    else:
+        raise ValueError(
+            f"Could not infer WM config from task_name='{task_name}'. "
+            "Provide --wm_config_path /absolute/path/to/wm_config.yaml"
+        )
     return configs
 
-def load_model_and_processor(model_name: str, peft_model: str = None, task_name: str = 'GraspCup'):
+def load_model_and_processor(model_name: str, peft_model: str = None, task_name: str = 'GraspCup', wm_config_path: str = None):
     """
     Load the model and processor based on the 11B or 90B model.
     """
     if model_name is None:
         model_name = DEFAULT_MODEL
     config = MllamaConfig.from_pretrained(model_name)
-    wm_configs = process_config(task_name)
+    wm_configs = process_config(task_name, wm_config_path=wm_config_path)
     config.wm_config = wm_configs
    
     model = MllamaForConditionalGenerationWM.from_pretrained(
@@ -163,17 +168,33 @@ def main(
     train_config, fsdp_config = TRAIN_CONFIG(), FSDP_CONFIG()
     update_config((train_config, fsdp_config), **kwargs)
     dataset_config = generate_dataset_config(train_config, kwargs)
-    if 'cup' in dataset_config.data_path:
+    wm_config_path = kwargs.get('wm_config_path', None)
+    task_name = None
+    if 'cup' in dataset_config.data_path.lower():
         task_name = 'GraspCup'
-    elif 'bag' in dataset_config.data_path:
+    elif 'bag' in dataset_config.data_path.lower():
         task_name = 'GraspBag'
-    elif 'fork' in dataset_config.data_path:
+    elif 'fork' in dataset_config.data_path.lower():
         task_name = 'GraspFork'
+    elif wm_config_path is None:
+        raise ValueError(
+            "Could not infer task from dataset path. "
+            "Please pass --wm_config_path for custom datasets."
+        )
+
     if 'peft_model_name' in kwargs:
-        
-        model, processor = load_model_and_processor(kwargs['model_name'],kwargs['peft_model_name'], task_name)
-    else: 
-        model, processor = load_model_and_processor(kwargs['model_name'], task_name=task_name)
+        model, processor = load_model_and_processor(
+            kwargs['model_name'],
+            kwargs['peft_model_name'],
+            task_name or 'Custom',
+            wm_config_path=wm_config_path,
+        )
+    else:
+        model, processor = load_model_and_processor(
+            kwargs['model_name'],
+            task_name=task_name or 'Custom',
+            wm_config_path=wm_config_path,
+        )
     model.init_dataset_config(dataset_config)
     processor.init_dataset_config(dataset_config)
     dataset = get_preprocessed_dataset(processor, dataset_config, split=dataset_config.test_split)

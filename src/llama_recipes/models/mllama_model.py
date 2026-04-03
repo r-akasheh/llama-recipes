@@ -147,36 +147,59 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         self.wm_model.eval()
         
     def process_batch_vision(self, images, states, actions, is_first, is_terminal, actual_lengths):
-        dict = {}
- 
-        
-        B, T, H, W, C = images.shape
+        wm_inputs = {}
+
+        if states is None or actions is None or is_first is None or is_terminal is None:
+            raise ValueError("states/actions/is_first/is_terminal are required for WM latent extraction")
+
+        B, T = states.shape[:2]
         if T > self.num_history_images + self.imagined_steps:
-            ## the original shape is B,T,H,W,C
-            ## NOW it should be B*6, T//6, H, W, C
-            images = images.reshape(-1, T//6, H, W, C)
-            states = states.reshape(-1, T//6, states.shape[-1])
-            actions = actions.reshape(-1, T//6, actions.shape[-1])
-            is_first = is_first.reshape(-1, T//6, 1)
-            is_terminal = is_terminal.reshape(-1, T//6, 1)
-            actual_lengths = actual_lengths.reshape(B*6)
+            # Keep existing chunking behavior used by the original loader path.
+            chunk = 6
+            if images is not None:
+                _, _, H, W, C = images.shape
+                images = images.reshape(-1, T // chunk, H, W, C)
+            states = states.reshape(-1, T // chunk, states.shape[-1])
+            actions = actions.reshape(-1, T // chunk, actions.shape[-1])
+            is_first = is_first.reshape(-1, T // chunk, 1)
+            is_terminal = is_terminal.reshape(-1, T // chunk, 1)
+            actual_lengths = actual_lengths.reshape(B * chunk)
 
-        img_keys = self.wm_config['defaults']['obs_keys']
-        dict[img_keys[0]] = images[:,:,:H//2,]
-        dict[img_keys[1]] = images[:,:,H//2:,]    
+        img_keys = self.wm_config['defaults'].get('obs_keys', [])
+        if images is not None and len(img_keys) > 0:
+            _, _, H, _, _ = images.shape
+            if len(img_keys) == 1:
+                wm_inputs[img_keys[0]] = images
+            elif len(img_keys) == 2:
+                wm_inputs[img_keys[0]] = images[:, :, : H // 2,]
+                wm_inputs[img_keys[1]] = images[:, :, H // 2 :,]
+            else:
+                raise ValueError(f"Unsupported number of obs image keys: {len(img_keys)}")
+        elif len(img_keys) > 0:
+            # State-only runtime can still use WM configs with image keys by injecting zero-images.
+            obs_space = self.wm_config['defaults'].get('observation_space', {})
+            for key in img_keys:
+                shape = obs_space.get(key, [64, 64, 3])
+                h, w, c = int(shape[0]), int(shape[1]), int(shape[2])
+                wm_inputs[key] = torch.zeros((states.shape[0], states.shape[1], h, w, c), device=states.device)
 
-        dict['state'] = states
-        dict['action'] = actions
-        dict['is_first'] = is_first[:, :, 0]
-        dict['is_terminal'] = is_terminal[:, :, 0]
+        wm_inputs['state'] = states
+        wm_inputs['action'] = actions
+        wm_inputs['is_first'] = is_first[:, :, 0]
+        wm_inputs['is_terminal'] = is_terminal[:, :, 0]
 
-        batch_embeds = self.wm_model._wm.get_latent(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
-        # batch_embeds = self.wm_model._wm.get_latent_gt(dict, mode=self.latent_mode, imagined_steps=self.imagined_steps, actual_lengths= actual_lengths, sample_size = self.sample_size, total_steps=self.num_images)
+        batch_embeds = self.wm_model._wm.get_latent(
+            wm_inputs,
+            mode=self.latent_mode,
+            imagined_steps=self.imagined_steps,
+            actual_lengths=actual_lengths,
+            sample_size=self.sample_size,
+            total_steps=self.num_images,
+        )
 
-        ## reshape the batch_embeds to the original shape
-        B, T_hat, Z = batch_embeds.shape
+        B2, T_hat, _ = batch_embeds.shape
         if T > self.num_history_images + self.imagined_steps:
-            batch_embeds = batch_embeds.reshape(B//6, T_hat* 6, -1)
+            batch_embeds = batch_embeds.reshape(B2 // 6, T_hat * 6, -1)
         return batch_embeds
     
     def init_dataset_config(self, config):
@@ -352,15 +375,22 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         if pixel_values is not None and cross_attention_states is not None:
             raise ValueError("`pixel_values` and `cross_attention_states` cannot be provided simultaneously")
 
-        if pixel_values is not None:
-
-            vision_outputs = self.process_batch_vision(images = pixel_values, actions = actions, states= states, is_first = is_first, is_terminal = is_terminal, actual_lengths = lengths)
+        if pixel_values is not None or (
+            states is not None and actions is not None and is_first is not None and is_terminal is not None
+        ):
+            vision_outputs = self.process_batch_vision(
+                images=pixel_values,
+                actions=actions,
+                states=states,
+                is_first=is_first,
+                is_terminal=is_terminal,
+                actual_lengths=lengths,
+            )
             origin_vision_outputs = self.embed_to_img_projector(vision_outputs.to(self.dtype))
             if self.use_additional_projection:
                 origin_vision_outputs = self.multi_modal_projector(origin_vision_outputs)
-  
-            cross_attention_states = origin_vision_outputs.to(self.dtype)
 
+            cross_attention_states = origin_vision_outputs.to(self.dtype)
             cross_attention_states = cross_attention_states.reshape(-1, cross_attention_states.shape[-2], self.hidden_size)
         
 
@@ -807,6 +837,16 @@ class MllamaWMProcessor(ProcessorMixin):
             data.update(encoding)
         n_images_in_images = [0]
         if images is not None:
+            images = make_list_of_images(images)
+            n_images_in_images = [len(sample) for sample in images]
+
+        # State-only mode: if prompt has image tokens but no image batch was supplied,
+        # synthesize placeholder images so token/image accounting remains valid.
+        if images is None and text is not None and max(n_images_in_text) > 0:
+            placeholder = np.zeros((128, 64, 3), dtype=np.uint8)
+            images = []
+            for n_img in n_images_in_text:
+                images.append([PIL.Image.fromarray(placeholder, "RGB") for _ in range(n_img)])
             images = make_list_of_images(images)
             n_images_in_images = [len(sample) for sample in images]
 
