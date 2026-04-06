@@ -2,8 +2,10 @@
 # This software may be used and distributed according to the terms of the Llama 2 Community License Agreement.
 
 import dataclasses
+import csv
 import os
 import random
+import re
 from collections import Counter
 from warnings import warn
 
@@ -186,6 +188,15 @@ def main(**kwargs):
     torch.manual_seed(train_config.seed)
     random.seed(train_config.seed)
     np.random.seed(train_config.seed)
+
+    local_rank = None
+    rank = None
+    world_size = None
+    device_id = torch.device("cpu")
+    if is_xpu_available():
+        device_id = torch.xpu.current_device()
+    elif torch.cuda.is_available():
+        device_id = torch.cuda.current_device()
 
     if train_config.enable_fsdp:
         setup()
@@ -426,11 +437,6 @@ def main(**kwargs):
         else:
             # Create the FSDP wrapper for LlamaDecoderLayer in text models
             my_auto_wrapping_policy = fsdp_auto_wrap_policy(model, [LlamaDecoderLayer])
-        device_id = 0
-        if is_xpu_available():
-            device_id = torch.xpu.current_device()
-        elif torch.cuda.is_available():
-            device_id = torch.cuda.current_device()
         if train_config.use_wm:
             # model.wm_model = FSDP(
             # model.wm_model,
@@ -596,6 +602,7 @@ def main(**kwargs):
     )
     print("length of dataset_train", len(dataset_train))
     custom_data_collator = get_custom_data_collator(dataset_processer, dataset_config)
+    custom_eval_data_collator = get_custom_eval_data_collator(dataset_processer, dataset_config)
     if custom_data_collator:
         print("custom_data_collator is used")
         train_dl_kwargs["collate_fn"] = custom_data_collator
@@ -608,7 +615,20 @@ def main(**kwargs):
     )
     print(f"--> Num of Training Set Batches loaded = {len(train_dataloader)}")
 
+    metrics_train_dataloader = train_dataloader
+    if custom_eval_data_collator:
+        metrics_train_dl_kwargs = dict(train_dl_kwargs)
+        metrics_train_dl_kwargs["collate_fn"] = custom_eval_data_collator
+        metrics_train_dataloader = torch.utils.data.DataLoader(
+            dataset_train,
+            num_workers=train_config.num_workers_dataloader,
+            pin_memory=True,
+            **metrics_train_dl_kwargs,
+        )
+
     eval_dataloader = None
+    metrics_eval_dataloader = None
+    val_dl_kwargs = {}
     if train_config.run_validation:
         if train_config.batching_strategy == "packing":
             if is_vision:
@@ -629,6 +649,16 @@ def main(**kwargs):
             num_workers=train_config.num_workers_dataloader,
             pin_memory=True,
             **val_dl_kwargs,
+        )
+
+        metrics_val_dl_kwargs = dict(val_dl_kwargs)
+        if custom_eval_data_collator:
+            metrics_val_dl_kwargs["collate_fn"] = custom_eval_data_collator
+        metrics_eval_dataloader = torch.utils.data.DataLoader(
+            dataset_val,
+            num_workers=train_config.num_workers_dataloader,
+            pin_memory=True,
+            **metrics_val_dl_kwargs,
         )
        
         if len(eval_dataloader) == 0:
@@ -697,16 +727,67 @@ def main(**kwargs):
 
 ## add evaluation here to directly evaluate the results of the model
 
-    results, overall_acc = eval(model, train_dataloader, device_id, processor, dataset_config, split ='train')
-    eval_results, eval_overall_acc = eval(model, eval_dataloader, device_id,processor, dataset_config, split ='test')
-    file_name = f'no_hist_results_test_update_test.csv'
-    # dump the header into the csv if start_index =0, header is group, start_index, type, TN, TP, FN, FP, overall_acc where group is train/test, type is no_hist
-    # if dataset_config.start_index == 0:
-    #     with open(file_name, 'w') as f:
-    #         f.write('group,start_index,type,history_length,sample_size,TN,TP,FN,FP,overall_acc\n')
-    # with open(file_name, 'a') as f:
-    #     f.write(f'train,{dataset_config.start_index},hist,{dataset_config.start_index},16,{results["TN"]},{results["TP"]},{results["FN"]},{results["FP"]},{overall_acc}\n')
-    #     f.write(f'test,{dataset_config.start_index},hist,{dataset_config.start_index},16,{eval_results["TN"]},{eval_results["TP"]},{eval_results["FN"]},{eval_results["FP"]},{eval_overall_acc}\n')
+    results, overall_acc = eval(model, metrics_train_dataloader, device_id, processor, dataset_config, split ='train')
+    eval_results, eval_overall_acc = None, None
+    if metrics_eval_dataloader is not None:
+        eval_results, eval_overall_acc = eval(model, metrics_eval_dataloader, device_id, processor, dataset_config, split ='test')
+    file_name = 'no_hist_results_test_update_test.csv'
+
+    def _to_python(value):
+        if isinstance(value, torch.Tensor):
+            return value.item() if value.numel() == 1 else value.detach().cpu().tolist()
+        return value
+
+    def _metric_sort_key(metric_key):
+        match = re.match(r"^class_(\d+)_", metric_key)
+        if match:
+            return (0, int(match.group(1)), metric_key)
+        return (1, metric_key)
+
+    def _metric_columns(*metric_dicts):
+        metric_keys = set()
+        for metric_dict in metric_dicts:
+            if not metric_dict:
+                continue
+            for key in metric_dict.keys():
+                if key == 'matrix':
+                    continue
+                metric_keys.add(key)
+        return sorted(metric_keys, key=_metric_sort_key)
+
+    metric_columns = _metric_columns(results, eval_results)
+
+    def _build_row(group, metrics, group_overall_acc):
+        metrics = metrics or {}
+        scalar_metrics = {k: _to_python(v) for k, v in metrics.items()}
+        row = {
+            'group': group,
+            'start_index': dataset_config.start_index,
+            'type': 'hist',
+            'history_length': dataset_config.start_index,
+            'sample_size': 16,
+            'answer_type': dataset_config.answer_type,
+            'overall_acc': _to_python(group_overall_acc),
+            'metrics_json': json.dumps(scalar_metrics, ensure_ascii=True),
+        }
+        for key in metric_columns:
+            row[key] = scalar_metrics.get(key, '')
+        return row
+
+    fieldnames = [
+        'group', 'start_index', 'type', 'history_length', 'sample_size',
+        'answer_type', 'overall_acc', *metric_columns, 'metrics_json'
+    ]
+
+    reset_file = dataset_config.start_index == 0 or not os.path.exists(file_name)
+    mode = 'w' if reset_file else 'a'
+    with open(file_name, mode, newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        if reset_file:
+            writer.writeheader()
+        writer.writerow(_build_row('train', results, overall_acc))
+        if eval_results is not None:
+            writer.writerow(_build_row('test', eval_results, eval_overall_acc))
 
 
 if __name__ == "__main__":

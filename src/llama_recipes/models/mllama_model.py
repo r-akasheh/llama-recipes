@@ -126,6 +126,22 @@ class MllamaForConditionalGenerationWM(MllamaForConditionalGeneration):
         
     def initialize_vision_model(self):
         wm_config = Config(self.wm_config['defaults'])
+
+        # robomimic Config may return a nested Config placeholder for missing keys.
+        # Coerce ensemble knobs to ints so Dreamer comparisons are always valid.
+        def _set_int_default(key, default):
+            value = getattr(wm_config, key, None)
+            if isinstance(value, Config) or value is None:
+                value = default
+            setattr(wm_config, key, int(value))
+
+        _set_int_default("reward_ensemble_size", 1)
+        _set_int_default("reward_ensemble_subsample", 1)
+        _set_int_default("cont_ensemble_size", 1)
+        _set_int_default("cont_ensemble_subsample", 1)
+        _set_int_default("critic_ensemble_size", 1)
+        _set_int_default("critic_ensemble_subsample", 2)
+
         action_space = Box(-1, 1, shape = wm_config.action_space)
         wm_config.num_actions = action_space.n if hasattr(action_space, "n") else action_space.shape[0]
 

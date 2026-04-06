@@ -5,10 +5,22 @@
 # For download and preparation see: recipes/ft_datasets/grammar_dataset/grammar_dataset_process.ipynb
 
 
-from datasets import load_dataset
+import importlib
 from pathlib import Path
 
 from torch.utils.data import Dataset
+
+
+_datasets_module = importlib.import_module("datasets")
+if not hasattr(_datasets_module, "load_dataset"):
+    raise ImportError(
+        "Expected HuggingFace 'datasets', but resolved to a different module at "
+        f"{getattr(_datasets_module, '__file__', '<unknown>')}. "
+        "Launch training as `python -m llama_recipes.finetuning_wm` from the repo root "
+        "or install llama-recipes as a package."
+    )
+
+load_dataset = _datasets_module.load_dataset
 
 
 class grammar(Dataset):

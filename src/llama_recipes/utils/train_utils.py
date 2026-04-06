@@ -123,6 +123,29 @@ def calculate_metrics(predicted, ground_truth):
         "Jaccard Similarity": jaccard_similarity
     }
 
+def _decode_label_text(label, processor):
+    if isinstance(label, str):
+        return label.lower().strip()
+
+    if isinstance(label, torch.Tensor):
+        label_tensor = label.detach().cpu().view(-1)
+        label_tensor = label_tensor[label_tensor != -100]
+        if label_tensor.numel() == 0:
+            return ""
+        token_ids = label_tensor.tolist()
+    elif isinstance(label, (list, tuple)):
+        token_ids = [int(x) for x in label if isinstance(x, (int, float)) and int(x) != -100]
+        if len(token_ids) == 0:
+            return ""
+    else:
+        return str(label).lower().strip()
+
+    try:
+        return processor.decode(token_ids, skip_special_tokens=True).lower().strip()
+    except TypeError:
+        return processor.decode(token_ids).lower().strip()
+
+
 def generate_text_from_image(
     model, processor, batch, device_id, temperature: float, top_p: float
 ):
@@ -130,12 +153,13 @@ def generate_text_from_image(
     Generate text from an image using the model and processor.
     """
     inputs = batch.to(device_id)
+    generation_inputs = {k: v for k, v in inputs.items() if k != "labels"}
     # inputs = batch
     temperature = 0.0
     # top_p = 0.9
     # start_time = time.time()
     outputs = model.generate(
-        **inputs, 
+        **generation_inputs,
         # temperature = temperature, 
         # top_p = top_p,
         max_new_tokens=50 #512
@@ -146,21 +170,27 @@ def generate_text_from_image(
     labels = batch['labels']
     ground_truth_labels = []
     for label in labels:
-        ground_truth_labels.append(label.lower())
+        ground_truth_labels.append(_decode_label_text(label, processor))
     start_header_id = "<|start_header_id|>assistant<|end_header_id|>"
     end_header_id = "<|eot_id|>"
     ## check if the start_header_id is in the output
     
     ## save prediction as a list
     predictions = []
-    for output in outputs:
-        raw_output = processor.decode(output)
+    for i, output in enumerate(outputs):
+        generated_tokens = output
+        if "input_ids" in generation_inputs:
+            prompt_len = generation_inputs["input_ids"][i].shape[0]
+            generated_tokens = output[prompt_len:]
+        raw_output = processor.decode(generated_tokens)
+        cleaned_output = raw_output.strip().lower()
 
         if start_header_id in raw_output:
-            start_index = raw_output.find(start_header_id)
+            start_index = raw_output.rfind(start_header_id)
             assistant_output = raw_output[start_index + len(start_header_id):].strip()
             end_index = assistant_output.find(end_header_id)
-            cleaned_output = assistant_output[:end_index].strip().lower()
+            cleaned_output = assistant_output if end_index == -1 else assistant_output[:end_index]
+            cleaned_output = cleaned_output.strip().lower()
             cleaned_output = cleaned_output.replace(".", "")
             # if "fail" in cleaned_output:
             #     cleaned_output = "failure"
@@ -177,11 +207,54 @@ def confusion_matrix(y_true, y_pred, num_classes):
     conf_matrix = torch.zeros(num_classes, num_classes, dtype=torch.int64)
     for t, p in zip(y_true.view(-1), y_pred.view(-1)):
         conf_matrix[t.long(), p.long()] += 1
-    conf_matrix_norm = conf_matrix / conf_matrix.sum(axis=1, keepdims=True)
+    conf_matrix_norm = conf_matrix / conf_matrix.sum(dim=1, keepdim=True)
     conf_matrix_no_nan = torch.where(torch.isnan(conf_matrix_norm), torch.zeros_like(conf_matrix_norm), conf_matrix_norm)
     return torch.diag(conf_matrix_no_nan), conf_matrix_no_nan
 
+
+def infer_task_name(data_path: str) -> str:
+    data_path_lower = str(data_path).lower()
+    if 'cup' in data_path_lower:
+        return 'GraspCup'
+    if 'bag' in data_path_lower:
+        return 'GraspBag'
+    if 'fork' in data_path_lower:
+        return 'GraspFork'
+    if 'cube' in data_path_lower or 'stack' in data_path_lower:
+        return 'StackCube'
+    return 'UnknownTask'
+
+
+def _open_word_class_names(task_name: str):
+    if 'cube' in task_name.lower() or 'stack' in task_name.lower():
+        return {
+            0: "unknown",
+            1: "success",
+            2: "fail_to_grasp",
+            3: "no_progress_to_green",
+            4: "grasp_no_placement",
+            5: "brief_contact_then_fall",
+            6: "drop_before_contact",
+            7: "no_release",
+            8: "regrasp_attempt",
+            9: "no_attempt",
+        }
+    return {
+        0: "handle",
+        1: "rim",
+        2: "failure",
+        3: "unknown",
+    }
+
+
+def _build_class_metrics(class_acc, class_name_map):
+    results = {}
+    for class_idx in sorted(class_name_map.keys()):
+        results[f"class_{class_idx}_{class_name_map[class_idx]}"] = class_acc[class_idx]
+    return results
+
 def task_specific_metric(text, task_name="GraspCup"):
+    text_lower = text.lower()
     if 'cup' in task_name.lower():
         keywords = {
             0: ["handle", "grasp handle", "by the handle"],
@@ -195,7 +268,7 @@ def task_specific_metric(text, task_name="GraspCup"):
             1: ["center", "midsection", "middle", "central", "core", "midpoint"],
         }
     elif 'fork' in task_name.lower():
-        if 'bowl' in text:
+        if 'bowl' in text_lower:
             keywords = {
                 1: ["fail", "unable", "struggle", "did not", "could not", "does not", "cannot", "outside", "incomplete", "unsuccessful", "trouble", "not succeed", "not manage", "ineffective"],
                 0: ["inside", "inner", "in", ""]
@@ -207,9 +280,76 @@ def task_specific_metric(text, task_name="GraspCup"):
                 0: ["handle"],
                 1: ["tines", "prong"]
             }
+    elif 'cube' in task_name.lower() or 'stack' in task_name.lower():
+        # Checked in order — first match wins, so most specific patterns come first.
+        keywords = {
+            9: [  # No attempt whatsoever
+                "does not attempt", "makes no movement", "remains stationary",
+                "does not initiate", "does not reach for", "does not engage",
+                "makes no effort", "shows no grasping", "no movement toward",
+                "no attempt to grasp",
+            ],
+            8: [  # Misplaces but attempts a regrasp/correction
+                "regrasp", "regrips", "regrip", "corrective regrasp",
+                "picks it back up", "misplaces", "places the red cube incorrectly",
+                "incorrect placement", "second attempt",
+            ],
+            7: [  # Grasps and transports but never releases
+                "does not release", "without releasing", "gripper does not open",
+                "gripper remains closed", "retains its grip", "keeps holding",
+                "does not open the gripper", "does not let go", "maintains its grip",
+            ],
+            6: [  # Drops before any contact with green cube
+                "falls without contacting", "falls without touching",
+                "falls before reaching", "drops the red cube short",
+                "falls clear of", "no contact is made", "prematurely",
+                "does not contact the green cube", "falls away from the green cube",
+                "released too early",
+            ],
+            5: [  # Brief contact then falls off
+                "falls off", "topples off", "slides off", "unstable and falls",
+                "briefly contacts", "momentarily", "tipping over", "collapses",
+                "does not remain in place", "tips over after", "stack collapses",
+            ],
+            3: [  # Fails to grasp AND makes no progress toward green cube
+                "does not reach the green cube", "no progress toward the green cube",
+                "task remains incomplete", "stacking task is not completed",
+                "stacking attempt is abandoned", "stacking execution is not carried out",
+                "stacking motion is not executed", "stacking sequence is not initiated",
+                "does not approach the green cube",
+            ],
+            4: [  # Successfully grasps but fails to complete placement
+                "picks up the red cube but fails", "grasps the red cube but",
+                "lifts the red cube but", "stops short of completing",
+                "stacking motion is not finished", "stacking sequence is interrupted",
+                "does not complete the stacking", "does not finish the stacking",
+                "placement on the green cube is not achieved",
+                "does not bring it to the green cube",
+            ],
+            2: [  # Fails to grasp at all
+                "fails to grasp", "cannot grasp", "unable to grasp",
+                "cannot achieve a firm grasp", "cannot close its gripper",
+                "fails to secure the red cube", "without success", "unable",
+                "could not", "cannot", "did not", "fail", "failed",
+            ],
+            1: [  # Full success
+                "successfully places", "successfully stacks", "successfully lifts and stacks",
+                "places it on top", "stacks it onto", "stacked on top",
+                "stable placement on top", "securely on top of the green cube",
+                "on top of the green cube", "completes the stacking",
+                "successfully",
+            ],
+        }
+    else:
+        keywords = {
+            2: ["fail", "unable", "unsuccessful", "could not", "cannot", "did not"],
+            0: ["success", "successful", "normal"],
+        }
     for label, terms in keywords.items():
-        if any(term in text.lower() for term in terms):
+        if any(term in text_lower for term in terms):
             return label
+    if 'cube' in task_name.lower() or 'stack' in task_name.lower():
+        return 0
     return 3
 def eval(model, eval_dataloader,device_id, processor, dataset_config,split): 
     labels = []
@@ -226,13 +366,16 @@ def eval(model, eval_dataloader,device_id, processor, dataset_config,split):
         labels_num = torch.tensor([1 if 'success' in label or 'normal' in label else 0 for label in labels])
         predictions_num = torch.tensor([1 if 'success' in prediction or 'normal' in prediction else 0 for prediction in predictions])
         class_acc, matrix = confusion_matrix(labels_num, predictions_num, 2)
-        results = {"TN": class_acc[0], 'TP': class_acc[1],
-                    'FN':matrix[1,0], 'FP':matrix[0,1]}
+        results = {
+            "class_0_negative": class_acc[0],
+            "class_1_positive": class_acc[1],
+            "matrix": matrix,
+        }
         overall_acc = (labels_num == predictions_num).sum() / labels_num.size(0)
     
     elif dataset_config.answer_type == 'behavior':
         ## map handle to 0, rim to 1, failure to 2
-        task_name = 'GraspCup' if 'cup' in dataset_config.data_path else 'GraspBag'
+        task_name = infer_task_name(dataset_config.data_path)
         if task_name == 'GraspCup': 
             
             labels_num = torch.tensor([0 if 'handle' in label else 1 if 'interior' in label else 2 for label in labels])
@@ -240,11 +383,18 @@ def eval(model, eval_dataloader,device_id, processor, dataset_config,split):
         elif task_name == 'GraspBag':
             labels_num = torch.tensor([0 if 'edge' in label else 1 if 'middle' in label else 2 for label in labels])
             predictions_num = torch.tensor([0 if 'edge' in prediction else 1 if 'middle' in prediction else 2 for prediction in predictions])
+        else:
+            labels_num = torch.tensor([task_specific_metric(label, task_name=task_name) for label in labels])
+            predictions_num = torch.tensor([task_specific_metric(prediction, task_name=task_name) for prediction in predictions])
         print('labels', labels_num)
         print('predictions', predictions_num)
         class_acc, matrix = confusion_matrix(labels_num, predictions_num, 3)
-        results = {"class_handle": class_acc[0], 'class_rim': class_acc[1], 'class_failure': class_acc[2],
-                   "matrix": matrix}
+        if task_name == 'GraspBag':
+            class_name_map = {0: 'edge', 1: 'middle', 2: 'failure'}
+        else:
+            class_name_map = {0: 'handle', 1: 'rim', 2: 'failure'}
+        results = _build_class_metrics(class_acc, class_name_map)
+        results["matrix"] = matrix
         overall_acc = (labels_num == predictions_num).sum() / labels_num.size(0)
     elif dataset_config.answer_type == "category":
         results_table = {}
@@ -272,32 +422,39 @@ def eval(model, eval_dataloader,device_id, processor, dataset_config,split):
     elif dataset_config.answer_type == "open-word":
         label_nums = []
         prediction_nums = []
-        task_name = 'GraspCup' if 'cup' in dataset_config.data_path else 'GraspBag'
+        task_name = infer_task_name(dataset_config.data_path)
         for label in labels:
             label_num = task_specific_metric(label, task_name=task_name)
-            if label_num == 3:
+            if label_num == 0:
                 print('label', label)
             label_nums.append(label_num)
         for prediction in predictions:
             # if split == 'test':
                 # print('prediction', prediction)
             prediction_num = task_specific_metric(prediction, task_name=task_name)
-            if prediction_num == 3:
+            if prediction_num == 0:
                 print('prediction', prediction)
             prediction_nums.append(prediction_num)
         labels_nums = torch.tensor(label_nums)
         prediction_nums = torch.tensor(prediction_nums)
         print('labels', labels_nums)
         print('predictions', prediction_nums)
-        class_acc, matrix = confusion_matrix(labels_nums, prediction_nums, 4)
-        results = {"class_handle": class_acc[0], 'class_rim': class_acc[1], 'class_failure': class_acc[2],
-                   'class_unknown': class_acc[3], "matrix": matrix}
+        class_name_map = _open_word_class_names(task_name)
+        num_classes = max(class_name_map.keys()) + 1
+        class_acc, matrix = confusion_matrix(labels_nums, prediction_nums, num_classes)
+        results = _build_class_metrics(class_acc, class_name_map)
+        results["matrix"] = matrix
         overall_acc = (labels_nums == prediction_nums).sum() / labels_nums.size(0)
-    else: 
+    else:
+        labels_num = torch.tensor([1 if 'success' in label or 'normal' in label else 0 for label in labels])
+        predictions_num = torch.tensor([1 if 'success' in prediction or 'normal' in prediction else 0 for prediction in predictions])
         class_acc, matrix = confusion_matrix(labels_num, predictions_num, 2)
-        results = {"TN": class_acc[0], 'TP': class_acc[1], 
-                    'FN':matrix[1,0], 'FP':matrix[0,1]}
-        overall_acc = (labels_num == predictions_num).sum() / labels.size(0)
+        results = {
+            "class_0_negative": class_acc[0],
+            "class_1_positive": class_acc[1],
+            "matrix": matrix,
+        }
+        overall_acc = (labels_num == predictions_num).sum() / labels_num.size(0)
     print("results", results)
     print('overall_acc', overall_acc)   
     return results, overall_acc

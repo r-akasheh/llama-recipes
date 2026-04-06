@@ -5,7 +5,7 @@ set -euo pipefail
 # Single-GPU launch, but keeps PEFT/LoRA, target modules, and wandb enabled.
 
 DATA_PATH="/home/rakasheh/forewarn/data/stackcube_wm"
-MODEL_PATH="/home/rakasheh/forewarn/models/Llama-3.2-11B-Vision-Instruct"
+MODEL_PATH="/home/rakasheh/forewarn/models/Llama-3.2-11B-Vision-Instruct/custom"
 PEFT_OUT="/home/rakasheh/forewarn/checkpoints/stackcube_ckpt"
 WM_CONFIG_PATH="/home/rakasheh/forewarn/configs/wm_example_config_48d_state_only.yaml"
 DATASET_FILE="/home/rakasheh/forewarn/vlm/llama-recipes/recipes/quickstart/finetuning/datasets/stackcube_wm_latent.py"
@@ -22,7 +22,9 @@ conda activate dreamer
 
 cd /home/rakasheh/forewarn/vlm/llama-recipes
 
-python src/llama_recipes/finetuning_wm.py \
+# Run as a module so `from datasets import ...` resolves to HuggingFace datasets,
+# not the local llama_recipes/datasets package.
+python -m llama_recipes.finetuning_wm \
   --dataset custom_dataset \
   --custom_dataset.file "${DATASET_FILE}" \
   --custom_dataset.data_path "${DATA_PATH}" \
