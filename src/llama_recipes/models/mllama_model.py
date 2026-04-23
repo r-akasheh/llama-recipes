@@ -576,10 +576,11 @@ class MllamaWMImageProcessor(BaseImageProcessor):
 
         images_list = make_list_of_images(images)
 
+        ## Only convert to RGB if images are PIL Images, not if they're already numpy arrays
         if self.do_convert_rgb:
-            images_list = [[convert_to_rgb(image) for image in images] for images in images_list]
+            images_list = [[convert_to_rgb(image) if not isinstance(image, np.ndarray) else image for image in images] for images in images_list]
 
-        images_list = [[to_numpy_array(image) for image in images] for images in images_list]
+        images_list = [[to_numpy_array(image).astype(np.float32) for image in images] for images in images_list]
         num_tiles = [[1 for _ in images] for images in images_list]
         
         encoded_inputs = BatchFeature(
@@ -595,6 +596,7 @@ class MllamaWMImageProcessor(BaseImageProcessor):
             tensor_type=return_tensors,
         )
         encoded_inputs["num_tiles"] = num_tiles
+
 
         return encoded_inputs
     @classmethod

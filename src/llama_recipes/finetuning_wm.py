@@ -81,16 +81,18 @@ import json
 #     # final_config = Config(configs['defaults'])
 #     return configs
 def process_config(task_name='GraspCup', wm_config_path=None):
-    yaml.YAML(typ="safe", pure=True)
+    yml = yaml.YAML(typ="safe", pure=True)
     if wm_config_path is not None:
-        return yaml.load(Path(wm_config_path).read_text())
+        return yml.load(Path(wm_config_path).read_text())
 
     if 'Cup' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_cup_config.yaml').read_text())
+        configs = yml.load((Path(dreamer.__file__).parent / '../../configs/wm_cup_config.yaml').read_text())
     elif 'Bag' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_bag_config.yaml').read_text())
+        configs = yml.load((Path(dreamer.__file__).parent / '../../configs/wm_bag_config.yaml').read_text())
     elif 'Fork' in task_name:
-        configs = yaml.load((Path(dreamer.__file__).parent / '../../configs/wm_fork_config.yaml').read_text())
+        configs = yml.load((Path(dreamer.__file__).parent / '../../configs/wm_fork_config.yaml').read_text())
+    elif 'PickCube' in task_name:
+        configs = yml.load((Path(dreamer.__file__).parent / '../../configs/wm_pickcube_config.yaml').read_text())
     else:
         raise ValueError(
             f"Could not infer WM config from task_name='{task_name}'. "
@@ -254,6 +256,8 @@ def main(**kwargs):
                 task_name = 'GraspCup'
             elif 'fork' in dataset_config.data_path.lower():
                 task_name = 'GraspFork'
+            elif 'pickcube' in dataset_config.data_path.lower():
+                task_name = 'PickCube'
             elif wm_config_path is None:
                 raise ValueError(
                     "Could not infer task from dataset path. "
@@ -269,16 +273,17 @@ def main(**kwargs):
             # update_config((config.vision_config,), **kwargs)
             model = MllamaForConditionalGenerationWM.from_pretrained(
                     train_config.model_name,
-                    torch_dtype=torch.bfloat16,
+                    torch_dtype=torch.float16 if train_config.quantization else torch.bfloat16,
                     config = config,
                     use_safetensors=True,
+                    quantization_config=bnb_config,
                     device_map=(
                     "auto"
                     if train_config.quantization and not train_config.enable_fsdp
                     else None
                 ),
                 )
-        
+
             # model.embed_output_dim = wm_configs['defaults']['dyn_deter'] + wm_configs['defaults']['dyn_stoch']
             # model.remove_vision_model()
 
@@ -370,6 +375,8 @@ def main(**kwargs):
         model.to(torch.bfloat16)
     if train_config.use_wm:
         model.initialize_vision_model()
+        if torch.cuda.is_available():
+            model.wm_model.to(device_id)
     # import re
     # model_modules = str(model.modules)
     # pattern = r'\((\w+)\): Linear'
