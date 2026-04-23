@@ -32,16 +32,15 @@ python -m llama_recipes.finetuning_wm \
   --custom_dataset.answer_type open-word \
   --custom_dataset.num_images 16 \
   --custom_dataset.sample_size 16 \
-  --custom_dataset.num_history_images 2 \
+  --custom_dataset.num_history_images 1 \
   --custom_dataset.imagined_steps 63 \
   --custom_dataset.latent_mode all \
   --custom_dataset.start_index 0 \
   --model_name "${MODEL_PATH}" \
   --output_dir "${PEFT_OUT}" \
   --use_wm True \
-  --quantization 8bit \
   --wm_config_path "${WM_CONFIG_PATH}" \
-  --batch_size_training 1 \
+  --batch_size_training 10 \
   --gradient_accumulation_steps 1 \
   --batching_strategy padding \
   --num_epochs 10 \
