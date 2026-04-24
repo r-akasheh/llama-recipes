@@ -366,25 +366,56 @@ def _resolve_split_file(data_path, split):
 
 
 def get_custom_dataset(dataset_config, tokenizer, split, split_ratio=0.9):
-    del tokenizer, split_ratio
-    split_path = _resolve_split_file(dataset_config.data_path, split)
-    dataset = load_dataset(
-        dataset_config.file,
-        data_files={
-            split: split_path,
-        },
-        trust_remote_code=True,
-        answer_type=dataset_config.answer_type,
-        latent_mode=dataset_config.latent_mode,
-        num_images=dataset_config.num_images,
-        imagined_steps=dataset_config.imagined_steps,
-        num_history_images=dataset_config.num_history_images,
-        stride_size=dataset_config.stride_size,
-        start_index=dataset_config.start_index,
-        question_key=dataset_config.question_key,
-    )
-    return dataset[split]
+    import datasets
+    import os
 
+    # 1. Resolve path
+    split_path = _resolve_split_file(dataset_config.data_path, split)
+
+    # 2. Define Features (Schema)
+    features = datasets.Features({
+        "states": datasets.Array2D(shape=(None, 9), dtype="float32"),
+        "actions": datasets.Array2D(shape=(None, 7), dtype="float32"),
+        "is_first": datasets.Array2D(shape=(None, 1), dtype="float32"),
+        "is_terminal": datasets.Array2D(shape=(None, 1), dtype="float32"),
+        "length": datasets.Value("int32"),
+        "images": datasets.Sequence(datasets.Array3D(shape=(128, 128, 3), dtype="float32")),
+        "question": datasets.Value("string"),
+        "answer": datasets.Value("string"),
+        "label": datasets.Value("int32"),
+    })
+
+    # 3. Create a wrapper function for the generator
+    # to pass all your custom config arguments correctly
+    def gen_func():
+        # Instantiate your class internally just to use its generator method
+        builder = HDF5PickCubeRGBDataset(
+            answer_type=dataset_config.answer_type,
+            num_images=dataset_config.num_images,
+            latent_mode=dataset_config.latent_mode,
+            imagined_steps=dataset_config.imagined_steps,
+            num_history_images=dataset_config.num_history_images,
+            stride_size=dataset_config.stride_size,
+            start_index=dataset_config.start_index,
+            question_key=dataset_config.question_key,
+        )
+
+        # Manually call the generator method
+        yield from builder._generate_examples(
+            hdf5_paths=[split_path],
+            questions=_load_questions(dataset_config.data_path),
+            answer_path=os.path.join(dataset_config.data_path, "answers.json"),
+            answer_type=dataset_config.answer_type,
+            num_history_images=dataset_config.num_history_images,
+            imagined_steps=dataset_config.imagined_steps,
+            start_index=dataset_config.start_index,
+            question_key=dataset_config.question_key,
+        )
+
+    # 4. Use the "Functional" from_generator (this avoids the ModuleNotFoundError)
+    dataset = datasets.Dataset.from_generator(gen_func, features=features)
+
+    return dataset
 
 def get_data_collator(processor, data_config=None):
     return DataCollector(processor, data_config)

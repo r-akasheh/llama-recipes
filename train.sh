@@ -14,10 +14,10 @@ echo "===== JOB START $(date) ====="
 echo "Job ID: ${SLURM_JOB_ID:-N/A}"
 
 source /home/rakasheh/miniconda3/etc/profile.d/conda.sh
-conda activate dreamer
+conda activate dreamer-gemma
 
-cd /home/rakasheh/rgb_pick_cube/forewarn/vlm/llama-recipes
-bash run_exp_pickcube_rgb.sh
+cd /home/rakasheh/rgb_pick_cube/forewarn/vlm/gemma4
+bash run_exp_pickcube_gemma4.sh
 
 echo "===== JOB END $(date) ====="
 

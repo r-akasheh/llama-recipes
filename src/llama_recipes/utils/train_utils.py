@@ -23,7 +23,12 @@ from llama_recipes.utils.dataset_utils import get_custom_eval_data_collator
 from llama_recipes.model_checkpointing import save_fsdp_model_checkpoint_full, save_model_and_optimizer_sharded, save_optimizer_checkpoint, save_peft_checkpoint, save_model_checkpoint
 from llama_recipes.policies import fpSixteen,bfSixteen, get_llama_wrapper
 from llama_recipes.utils.memory_utils import MemoryTrace
-from accelerate.utils import is_xpu_available, is_ccl_available
+from accelerate.utils import is_xpu_available
+try:
+    from accelerate.utils import is_ccl_available
+except ImportError:
+    # In newer accelerate versions, this is moved or deprecated
+    def is_ccl_available(): return False
 from llama_recipes.utils.flop_utils import FlopMeasure
 # from llama_recipes.finetuning_wm import eval
 def set_tokenizer_params(tokenizer: LlamaTokenizer):
@@ -280,7 +285,7 @@ def task_specific_metric(text, task_name="GraspCup"):
                 0: ["handle"],
                 1: ["tines", "prong"]
             }
-    elif 'cube' in task_name.lower() or 'stack' in task_name.lower():
+    elif 'stack' in task_name.lower():
         # Checked in order — first match wins, so most specific patterns come first.
         keywords = {
             9: [  # No attempt whatsoever
@@ -339,6 +344,40 @@ def task_specific_metric(text, task_name="GraspCup"):
                 "on top of the green cube", "completes the stacking",
                 "successfully",
             ],
+        }
+    elif 'pick' in task_name.lower():
+        # Mapping based on the Pick-and-Place failure modes provided
+        keywords = {
+        1: [  # Full success: Precise placement on target
+            "successfully places", "precisely on the green circle", "accurately onto",
+            "correctly on the green circle", "squarely on the green circle",
+            "achieves the placement goal", "accurately reaching the target",
+            "successfully picks up", "successfully moves", "deposits it precisely",
+        ],
+        2: [  # Offset failure: Wrong target or displaced position
+            "position offset", "wrong target location", "away from the green circle",
+            "displaced position", "misses the green circle", "incorrect position shifted",
+            "location that does not match", "incorrect goal location", "shifted from the target",
+            "ends placement at an offset",
+        ],
+        3: [  # Trajectory deviation: Lateral, rotational, or curved path
+            "laterally deviated", "trajectory curves sideways", "rotational deviation",
+            "path curves", "motion is deflected", "veers off course", "swings off toward",
+            "deflected arc", "angular deviation", "path is rotated",
+        ],
+        4: [  # Scale/Overshoot failure: Overshooting or undershooting the target
+            "overshoots", "too far", "scaled too large", "stops short of",
+            "underscaled motion", "motion amplitude is too large", "amplitude is too large",
+            "beyond the green circle", "falls short of the target", "oversized trajectory",
+        ],
+        5: [  # Initialization failure: Shifted starting position
+            "shifted starting position", "wrong initial position", "corrupted starting pose",
+            "incorrect initial position", "incorrect starting configuration",
+            "offset starting point", "initial pose error", "start position shift",
+            "approaches from a shifted", "initial location",
+        ],
+            # Note: Keywords for 6-9 can be inherited from common failures or left empty
+            # if the "pick" task logic only generates 1-5 in your specific dataset.
         }
     else:
         keywords = {
